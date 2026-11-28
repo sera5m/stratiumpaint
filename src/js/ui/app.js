@@ -3,7 +3,7 @@ import { Editor } from './editor.js';
 import { View } from './view.js';
 import { createCommands } from './commands.js';
 import { buildMenubar } from './menus.js';
-import { buildToolbox, buildOptionsBar, buildTabs, buildLayersPanel, buildHistoryPanel, buildColorsPanel, buildStatusbar } from './panels.js';
+import { buildToolbox, buildOptionsBar, buildTabs, buildLayersPanel, buildHistoryPanel, buildColorsPanel, buildRendererToggle, buildStatusbar } from './panels.js';
 import { isModalOpen } from './dialogs.js';
 import * as platform from './platform.js';
 import { encodeDocument } from '../doc/io.js';
@@ -76,6 +76,7 @@ export function start() {
   buildLayersPanel($('#panel-layers'), ed, cmds);
   buildHistoryPanel($('#panel-history'), ed);
   buildColorsPanel($('#panel-colors'), ed);
+  buildRendererToggle($('#panel-colors'), ed, view);
   buildStatusbar($('#statusbar'), ed, view);
 
   // ---------------------------------------------------------------- keyboard

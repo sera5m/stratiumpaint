@@ -15,7 +15,6 @@ import * as dlg from './dialogs.js';
 import { putBackup, listBackups, formatWhen } from './backup.js';
 import * as platform from './platform.js';
 import { h } from './dom.js';
-import { STORAGE_KEY as RENDERER_KEY } from '../gpu/backend.js';
 import { adjustOnGPU, GPU_ADJUST_IDS } from '../gpu/filters.js';
 import { cloneImage } from '../core/image.js';
 import { executeLine } from '../nodes/script.js';
@@ -320,20 +319,12 @@ export function createCommands({ ed, view }) {
   add('zoomActual', 'Actual Size (100%)', () => view.setZoom(1), { shortcut: 'Ctrl+Shift+A' });
   add('grid', 'Pixel Grid', () => ed.setOpt('grid', !ed.opts.grid), { checked: () => ed.opts.grid });
   add('webgpu', 'WebGPU Renderer', () => {
-    let pref = null;
-    try { pref = localStorage.getItem(RENDERER_KEY); } catch { /* no storage */ }
-    const on = pref === 'webgpu' || (pref !== 'canvas' && view.renderer === 'webgpu');
-    try { localStorage.setItem(RENDERER_KEY, on ? 'canvas' : 'webgpu'); } catch { /* no storage */ }
-    ed.toast(on
-      ? 'Canvas 2D renderer from the next start.'
-      : 'WebGPU renderer from the next start. It falls back to Canvas 2D if the GPU is unavailable.');
-  }, { checked: () => {
-    let pref = null;
-    try { pref = localStorage.getItem(RENDERER_KEY); } catch { /* no storage */ }
-    if (pref === 'canvas') return false;
-    if (pref === 'webgpu') return true;
-    return view.renderer === 'webgpu';
-  } });
+    const on = view.renderer === 'webgpu';
+    view.useRenderer(on ? 'canvas' : 'webgpu');
+  }, {
+    checked: () => view.renderer === 'webgpu',
+    title: 'Turn off if strokes break into cubes. Canvas 2D draws the same picture.',
+  });
   add('gpuPaint', 'GPU Paint Undo', () => ed.setOpt('gpuPaint', !ed.opts.gpuPaint), { checked: () => !!ed.opts.gpuPaint, title: 'Snapshot the layer on the GPU at the start of a brush stroke' });
   add('gpuFilters', 'GPU Filters', () => ed.setOpt('gpuFilters', !ed.opts.gpuFilters), { checked: () => !!ed.opts.gpuFilters });
 

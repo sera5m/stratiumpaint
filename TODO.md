@@ -65,3 +65,24 @@ Polygon fill, path and symmetry are in. Projection and object isolation were alr
 
 ## Node materials
 - [x] Repeating textures. Noise, voronoi, wave, checker and brick tile. Tile, warp, normal-from-height, make seamless, levels, grunge, and water (colour, height, normal, RG distortion where 0.5 is still). Nodes → Water Distortion. Photo packs are not bundled.
+
+## Next
+The WebGPU switch is on the colours panel as well as View. It changes the renderer now. Leave it off if strokes break into cubes (Chromium on Vulkan; not a paint bug). Do not mark that smear fixed.
+
+### Camera
+The model frames itself once, when it opens (`#frame`). After that, middle-drag slides the target and the view cube only changes yaw and pitch, so Front can leave the mesh in the corner. Scroll zooms toward the target, not the cursor. Turning is Alt-drag or the little cube. Space pans the flat canvas, not the model. The one saved camera belongs to the projector.
+
+- [ ] Frame (Home): centre the target on the mesh bounds and set the distance so it fits. View-cube faces should frame too, not only spin.
+- [ ] Frame the selected object the same way.
+- [ ] Reset camera on the model view, next to the cube.
+- [ ] Zoom toward the cursor.
+- [ ] Orbit without holding Alt. A Camera tool, or Space-drag on the model. Keep Alt-drag.
+- [ ] A short list of saved cameras for the model, separate from the projector's one slot.
+- [ ] Keys for the six faces, once framing works.
+
+### 3D paint, one step further
+- [ ] Brush ring on the model, the same radius as on the canvas.
+- [ ] The 3D view shows the colour texture only. A normal or height from the node graph does not light the model yet.
+- [ ] Left-drag paints, so looking around means Alt or the middle button. The camera control above is the fix, not a second set of hidden shortcuts.
+- [ ] Object moves stay view-only. Reset is already there; it should stay obvious.
+

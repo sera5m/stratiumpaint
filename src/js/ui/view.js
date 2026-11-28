@@ -3,7 +3,7 @@
 import { maskOutline } from '../core/mask.js';
 import { clamp, rectUnion } from '../core/util.js';
 import { h, raf } from './dom.js';
-import { requestedRenderer, chooseRenderer } from '../gpu/backend.js';
+import { requestedRenderer, chooseRenderer, STORAGE_KEY } from '../gpu/backend.js';
 import { getGPU, onDeviceLost } from '../gpu/device.js';
 import { GpuCompositor } from '../gpu/compositor.js';
 
@@ -228,9 +228,11 @@ export class View {
   // ------------------------------------------------------------------ renderer choice
 
   /** Switch to WebGPU if it was asked for and works; otherwise stay on Canvas 2D. Never throws. */
-  async #initRenderer() {
-    let requested = 'canvas';
-    try { requested = requestedRenderer({ search: location.search, storage: window.localStorage }); } catch { /* no storage */ }
+  async #initRenderer(force) {
+    let requested = force || 'canvas';
+    if (!force) {
+      try { requested = requestedRenderer({ search: location.search, storage: window.localStorage }); } catch { /* no storage */ }
+    }
     if (requested !== 'webgpu') return;
     const gpu = await getGPU();
     const choice = chooseRenderer({
@@ -249,9 +251,11 @@ export class View {
       this.rendererReason = 'ok';
       this.canvas.style.visibility = 'hidden';
       this.ed.gpuCompositor = this.gpu; // the 3D view draws with it too
-      const mark = () => { if (this.ed.doc && this.gpu) this.ed.doc.authority = this.gpu; };
-      mark();
-      this.ed.on('doc', mark);
+      if (!this._gpuMark) {
+        this._gpuMark = () => { if (this.ed.doc && this.gpu) this.ed.doc.authority = this.gpu; };
+        this.ed.on('doc', this._gpuMark);
+      }
+      this._gpuMark();
       console.info('Stratum: WebGPU renderer active');
       this.requestRender();
       this.ed.emit('renderer', this.renderer);
@@ -261,12 +265,34 @@ export class View {
     }
   }
 
-  /** Back to Canvas 2D for the rest of the session. */
-  #fallback(reason) {
-    const was = this.renderer;
-    this._gpuFailed = true;
+  /**
+   * Turn the renderer on or off now, and remember it. `which` is 'webgpu' or 'canvas'.
+   * A failure stays on Canvas 2D and explains itself. Never throws.
+   */
+  async useRenderer(which) {
+    const want = which === 'webgpu' ? 'webgpu' : 'canvas';
+    try { localStorage.setItem(STORAGE_KEY, want); } catch { /* no storage */ }
+    if (want === 'canvas') {
+      if (this.gpu || this.renderer === 'webgpu') this.#releaseGPU('turned off');
+      this.ed.toast('Canvas 2D is drawing. Leave WebGPU off if strokes break into cubes.');
+      return;
+    }
+    if (this.renderer === 'webgpu' && this.gpu) {
+      this.ed.toast('WebGPU is drawing.');
+      return;
+    }
+    this._gpuFailed = false;
+    await this.#initRenderer('webgpu');
+    if (this.renderer === 'webgpu') this.ed.toast('WebGPU is drawing.');
+  }
+
+  /** Drop the GPU canvas and draw with Canvas 2D. `failed` blocks another try until asked again. */
+  #releaseGPU(reason, { failed = false } = {}) {
+    if (failed) this._gpuFailed = true;
+    if (this.ed.doc?.authority && this.ed.doc.authority === this.gpu) this.ed.doc.authority = null;
     try { this.gpu?.destroy(); } catch { /* ignore */ }
     this._offLost?.();
+    this._offLost = null;
     this.gpu = null;
     if (this.ed.gpuCompositor) this.ed.gpuCompositor = null;
     this.gpuCanvas?.remove();
@@ -274,10 +300,16 @@ export class View {
     this.canvas.style.visibility = '';
     this.renderer = 'canvas';
     this.rendererReason = reason;
-    console.warn(`Stratum: using the Canvas 2D renderer (${reason})`);
-    if (was === 'webgpu' || reason !== 'default') this.ed.toast(`WebGPU renderer unavailable, using Canvas 2D: ${reason}`);
     this.requestRender();
     this.ed.emit('renderer', this.renderer);
+  }
+
+  /** Back to Canvas 2D for the rest of the session, unless the user asks again. */
+  #fallback(reason) {
+    const was = this.renderer;
+    console.warn(`Stratum: using the Canvas 2D renderer (${reason})`);
+    this.#releaseGPU(reason, { failed: true });
+    if (was === 'webgpu' || reason !== 'default') this.ed.toast(`WebGPU renderer unavailable, using Canvas 2D: ${reason}`);
   }
 
   #paintBase(rect = null) {

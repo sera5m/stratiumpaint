@@ -210,6 +210,7 @@ npm run test:gpu       # WebGPU compositor parity in headless Chrome (skips with
 ```
 
 WebGPU draws the 2D view by default and falls back to Canvas 2D when there is no GPU.
+The same switch sits at the bottom of the colours panel (View → WebGPU Renderer does it too) and takes effect immediately. Leave it off if strokes break into cubes.
 Force Canvas with `?renderer=canvas` or, in the desktop app, `--canvas`. See [docs/WEBGPU_PLAN.md](docs/WEBGPU_PLAN.md).
 
 `dist/index.html` + `app.js` + `app.css` is what Electron loads.
