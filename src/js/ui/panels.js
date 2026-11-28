@@ -603,23 +603,23 @@ export function buildColorsPanel(root, ed) {
   sync();
 }
 
-/** WebGPU on/off, sitting on the drawing side panel so it is not only a View-menu item. */
+/** Experimental WebGPU switch. Canvas 2D is the renderer unless this is on. */
 export function buildRendererToggle(root, ed, view) {
-  const box = h('input', { type: 'checkbox', 'aria-label': 'WebGPU' });
+  const box = h('input', { type: 'checkbox', 'aria-label': 'WebGPU, experimental' });
   const note = h('span', { class: 'renderer-note' });
   const sync = () => {
     const on = view.renderer === 'webgpu';
     box.checked = on;
     note.textContent = on
-      ? 'On. Turn off if strokes break into cubes.'
-      : 'Off. Canvas 2D is drawing.';
+      ? 'Experimental. On. Turn off if strokes break into cubes.'
+      : 'Experimental. Off. Canvas 2D is drawing.';
   };
   box.addEventListener('change', () => { view.useRenderer(box.checked ? 'webgpu' : 'canvas'); });
   ed.on('renderer', sync);
   root.append(h('div', { class: 'renderer-row' },
     h('label', {
       class: 'renderer-toggle',
-      title: 'Same as View → WebGPU Renderer. Canvas 2D draws the same picture.',
+      title: 'Experimental. Same as View → WebGPU. Canvas 2D draws the same picture.',
     }, box, h('span', null, 'WebGPU')),
     note));
   sync();

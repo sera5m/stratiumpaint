@@ -37,7 +37,7 @@ export class View {
     this.octx = this.overlay.getContext('2d');
     this.checker = null;
 
-    // 'webgpu' (default; Canvas 2D if the GPU is missing) or 'canvas' when forced. See gpu/backend.js.
+    // 'canvas' unless the user asked for the experimental WebGPU renderer. See gpu/backend.js.
     this.renderer = 'canvas';
     this.rendererReason = 'default';
     this.gpu = null; // GpuCompositor while WebGPU is active
@@ -274,16 +274,16 @@ export class View {
     try { localStorage.setItem(STORAGE_KEY, want); } catch { /* no storage */ }
     if (want === 'canvas') {
       if (this.gpu || this.renderer === 'webgpu') this.#releaseGPU('turned off');
-      this.ed.toast('Canvas 2D is drawing. Leave WebGPU off if strokes break into cubes.');
+      this.ed.toast('Canvas 2D is drawing.');
       return;
     }
     if (this.renderer === 'webgpu' && this.gpu) {
-      this.ed.toast('WebGPU is drawing.');
+      this.ed.toast('WebGPU is drawing. It is experimental.');
       return;
     }
     this._gpuFailed = false;
     await this.#initRenderer('webgpu');
-    if (this.renderer === 'webgpu') this.ed.toast('WebGPU is drawing.');
+    if (this.renderer === 'webgpu') this.ed.toast('WebGPU is drawing. Experimental: strokes can break into cubes.');
   }
 
   /** Drop the GPU canvas and draw with Canvas 2D. `failed` blocks another try until asked again. */

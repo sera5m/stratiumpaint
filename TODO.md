@@ -56,6 +56,7 @@ Add as needed:
 - [x] Phase 4: GPU filters and adjustments.
 - [x] Phase 5: GPU-authoritative painting, GPU undo textures. Behind View → GPU Paint Undo (off by default, so paint stays CPU-authoritative until you ask).
 - [x] Phase 6: default on. WebGPU is the renderer unless `?renderer=canvas`, a saved Canvas choice, or `--canvas`. No GPU: Canvas 2D, same as before.
+- [x] Default taken back. Canvas 2D starts. WebGPU is labeled experimental (colours panel and View) because Chromium's Vulkan canvas still tiles strokes. A saved WebGPU choice is still honoured.
 
 ## Updates
 - [x] Check for Updates on a non-Arch build (AppImage, deb, Windows, portable) looks at itch.io (`gray.itch.io/stratum`) first, then GitHub. An Arch package keeps the git/GitHub check. The itch page has to exist for that path to find a version.
@@ -67,7 +68,7 @@ Polygon fill, path and symmetry are in. Projection and object isolation were alr
 - [x] Repeating textures. Noise, voronoi, wave, checker and brick tile. Tile, warp, normal-from-height, make seamless, levels, grunge, and water (colour, height, normal, RG distortion where 0.5 is still). Nodes → Water Distortion. Photo packs are not bundled.
 
 ## Next
-The WebGPU switch is on the colours panel as well as View. It changes the renderer now. Leave it off if strokes break into cubes (Chromium on Vulkan; not a paint bug). Do not mark that smear fixed.
+The WebGPU switch is on the colours panel as well as View, and it is experimental. Canvas 2D is the renderer. Turn WebGPU on only if you want to try it. Strokes can break into cubes on Chromium's Vulkan canvas (not a paint bug). Do not mark that smear fixed.
 
 ### Camera
 The model frames itself once, when it opens (`#frame`). After that, middle-drag slides the target and the view cube only changes yaw and pitch, so Front can leave the mesh in the corner. Scroll zooms toward the target, not the cursor. Turning is Alt-drag or the little cube. Space pans the flat canvas, not the model. The one saved camera belongs to the projector.

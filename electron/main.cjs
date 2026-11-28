@@ -49,9 +49,10 @@ if (userCopy && !process.argv.includes('--script')) {
 }
 
 const SCRIPT_MODE = process.argv.includes('--script');
-// WebGPU is on unless --canvas or STRATUM_RENDERER=canvas. Linux still needs the Vulkan switch
-// before the GPU process starts; the page falls back to Canvas 2D when no adapter shows up.
-// --webgpu / STRATUM_WEBGPU=1 are accepted and do the same as the default.
+// Canvas 2D is the renderer. WebGPU is experimental and stays off unless the page asks
+// (?renderer=webgpu, or a saved choice). Linux still needs the Vulkan switch before the GPU
+// process starts, so that toggle can find an adapter. --canvas or STRATUM_RENDERER=canvas
+// forces Canvas 2D and skips those switches.
 const FORCE_CANVAS = process.argv.includes('--canvas') || process.env.STRATUM_RENDERER === 'canvas';
 let ownsScriptPort = false;
 let win = null;

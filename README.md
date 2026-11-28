@@ -209,9 +209,7 @@ npm test               # runs test/*.test.mjs (Node's built-in test runner)
 npm run test:gpu       # WebGPU compositor parity in headless Chrome (skips without Chrome)
 ```
 
-WebGPU draws the 2D view by default and falls back to Canvas 2D when there is no GPU.
-The same switch sits at the bottom of the colours panel (View → WebGPU Renderer does it too) and takes effect immediately. Leave it off if strokes break into cubes.
-Force Canvas with `?renderer=canvas` or, in the desktop app, `--canvas`. See [docs/WEBGPU_PLAN.md](docs/WEBGPU_PLAN.md).
+Canvas 2D draws the picture. WebGPU is experimental and off unless you turn it on: the colours panel, View → WebGPU (experimental), or `?renderer=webgpu`. On Chromium's Vulkan canvas, strokes can break into cubes, so it does not start on. `--canvas` or `STRATUM_RENDERER=canvas` forces Canvas 2D. See [docs/WEBGPU_PLAN.md](docs/WEBGPU_PLAN.md).
 
 `dist/index.html` + `app.js` + `app.css` is what Electron loads.
 `dist/stratum.html` is everything inlined into one file

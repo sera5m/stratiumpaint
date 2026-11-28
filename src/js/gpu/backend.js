@@ -1,23 +1,24 @@
 // Which renderer draws the main 2D view. Pure functions so the choice is testable in node.
 //
-// WebGPU is the default. It still falls back to Canvas 2D when the machine has no GPU:
-//   - URL query      ?renderer=canvas   forces Canvas 2D; ?renderer=webgpu asks for WebGPU
+// Canvas 2D is the default. WebGPU is experimental: Chromium's Vulkan canvas tiles strokes,
+// so it never starts on. Ask for it explicitly:
+//   - URL query      ?renderer=webgpu   asks for WebGPU; ?renderer=canvas forces Canvas 2D
 //   - localStorage   stratum.renderer = 'webgpu' | 'canvas'
-//   - Electron       WebGPU switches are on unless --canvas or STRATUM_RENDERER=canvas.
+//   - Electron       --canvas or STRATUM_RENDERER=canvas forces Canvas 2D and skips the GPU switches.
 // Anything missing (no navigator.gpu, no adapter, device creation fails, document larger than the
-// GPU allows, device lost later) falls back to the Canvas 2D renderer.
+// GPU allows, device lost later) stays on Canvas 2D.
 
 export const RENDERERS = ['canvas', 'webgpu'];
 export const STORAGE_KEY = 'stratum.renderer';
 
-/** The renderer the user asked for. URL beats storage. Default is WebGPU (Canvas 2D is the fallback). */
+/** The renderer the user asked for. URL beats storage. Default is Canvas 2D. */
 export function requestedRenderer({ search = '', storage = null } = {}) {
   let q = null;
   try { q = new URLSearchParams(search).get('renderer'); } catch { q = null; }
   if (RENDERERS.includes(q)) return q;
   let saved = null;
   try { saved = storage?.getItem?.(STORAGE_KEY) ?? null; } catch { saved = null; }
-  return RENDERERS.includes(saved) ? saved : 'webgpu';
+  return RENDERERS.includes(saved) ? saved : 'canvas';
 }
 
 /**

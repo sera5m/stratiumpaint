@@ -318,12 +318,12 @@ export function createCommands({ ed, view }) {
   add('zoomFit', 'Best Fit', () => view.fit(), { shortcut: 'Ctrl+B|Ctrl+0' });
   add('zoomActual', 'Actual Size (100%)', () => view.setZoom(1), { shortcut: 'Ctrl+Shift+A' });
   add('grid', 'Pixel Grid', () => ed.setOpt('grid', !ed.opts.grid), { checked: () => ed.opts.grid });
-  add('webgpu', 'WebGPU Renderer', () => {
+  add('webgpu', 'WebGPU (experimental)', () => {
     const on = view.renderer === 'webgpu';
     view.useRenderer(on ? 'canvas' : 'webgpu');
   }, {
     checked: () => view.renderer === 'webgpu',
-    title: 'Turn off if strokes break into cubes. Canvas 2D draws the same picture.',
+    title: 'Experimental. Off unless you turn it on. Strokes can break into cubes on Vulkan.',
   });
   add('gpuPaint', 'GPU Paint Undo', () => ed.setOpt('gpuPaint', !ed.opts.gpuPaint), { checked: () => !!ed.opts.gpuPaint, title: 'Snapshot the layer on the GPU at the start of a brush stroke' });
   add('gpuFilters', 'GPU Filters', () => ed.setOpt('gpuFilters', !ed.opts.gpuFilters), { checked: () => !!ed.opts.gpuFilters });

@@ -4,7 +4,7 @@ Goal: move Stratum's 2D and 3D rendering, and the heavy pixel work, onto WebGPU,
 breaking the "it just works" Canvas 2D app that exists today. Features and architecture come
 first; UI polish comes later.
 
-Status: **phases 1–6 have landed.** WebGPU is the default renderer and falls back to Canvas 2D when there is no GPU (`?renderer=canvas`, a saved Canvas choice, or `--canvas` / `STRATUM_RENDERER=canvas` force Canvas 2D). Pick is a GPU id pass. Set-down resample bakes on the GPU when a device is up. Filters and adjustments can run on the GPU (View → GPU Filters). Brush strokes can snapshot the layer texture for undo (View → GPU Paint Undo, off unless asked, so tests and CPU painting stay authoritative).
+Status: **phases 1–6 have landed, then the default was taken back.** Canvas 2D is the renderer. WebGPU is experimental (colours panel, or View → WebGPU) because Chromium's Vulkan canvas tiles strokes. `?renderer=webgpu` or a saved WebGPU choice asks for it. `--canvas` / `STRATUM_RENDERER=canvas` force Canvas 2D. Pick is a GPU id pass. Set-down resample stays on the CPU (`resampleFloat`); reading a GPU canvas on Vulkan returns the tile store. Filters and adjustments can run on the GPU (View → GPU Filters, only once WebGPU is on). Brush strokes can snapshot the layer texture for undo (View → GPU Paint Undo, off unless asked).
 
 ---
 
@@ -134,12 +134,9 @@ Canvas 2D. The obvious costs are full CPU compositing through canvas mirrors (ev
 
 **Turning it on**
 
-* WebGPU is the default. `?renderer=canvas` or `localStorage['stratum.renderer'] = 'canvas'`
-  forces Canvas 2D. `?renderer=webgpu` asks for WebGPU explicitly.
-* Menu: **View → WebGPU Renderer** toggles the saved preference for the next start.
-* Desktop app: the Chromium switches (`enable-unsafe-webgpu`, and `Vulkan` on Linux) are on
-  unless you start with `--canvas` or `STRATUM_RENDERER=canvas`. `--webgpu` is accepted and
-  does the same as the default.
+* Canvas 2D is the default. WebGPU is experimental. `?renderer=webgpu` or `localStorage['stratum.renderer'] = 'webgpu'` asks for it. `?renderer=canvas`, `--canvas`, or `STRATUM_RENDERER=canvas` forces Canvas 2D.
+* Menu and the colours panel: **WebGPU (experimental)**. It takes effect immediately and is remembered.
+* Desktop app: the Chromium switches (`enable-unsafe-webgpu`, and `Vulkan` on Linux) stay available so the experimental toggle can find an adapter. `--canvas` skips them.
 * The console prints `Stratum: WebGPU renderer active`, or the reason it fell back.
 * **View → GPU Filters** runs adjustments and blurs on the GPU. **View → GPU Paint Undo**
   snapshots the layer texture at the start of a brush stroke (off unless you turn it on).
