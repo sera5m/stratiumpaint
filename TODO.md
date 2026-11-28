@@ -66,6 +66,9 @@ Polygon fill, path and symmetry are in. Projection and object isolation were alr
 
 ## Node materials
 - [x] Repeating textures. Noise, voronoi, wave, checker and brick tile. Tile, warp, normal-from-height, make seamless, levels, grunge, and water (colour, height, normal, RG distortion where 0.5 is still). Nodes → Water Distortion. Photo packs are not bundled.
+- [x] Node editor: the local model sits behind an AI icon. The viewer picture is in the side panel. Backdrop (V) stays off until asked, and is not drawn on the nodes.
+- [x] Toolbox icons for capsule, heart, cross, and rounded triangle.
+- [x] Shape Invert mirrors after the turn, so the angle is not reversed. The element box follows that turn. A shape you have not set down is already its own tile (a private canvas). Grip, rotate-icon, and click-off set-down are not in yet.
 
 ## Next
 The WebGPU switch is on the colours panel as well as View, and it is experimental. Canvas 2D is the renderer. Turn WebGPU on only if you want to try it. Strokes can break into cubes on Chromium's Vulkan canvas (not a paint bug). Do not mark that smear fixed.

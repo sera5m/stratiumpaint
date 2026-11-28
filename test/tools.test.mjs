@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { Editor } from '../src/js/ui/editor.js';
 import { Doc } from '../src/js/doc/document.js';
 import { rectMask } from '../src/js/core/mask.js';
+import { hasIcon } from '../src/js/ui/icons.js';
 
 const px = (layer, x, y) => [...layer.img.data.slice((y * layer.width + x) * 4, (y * layer.width + x) * 4 + 4)];
 const alphaAt = (layer, x, y) => px(layer, x, y)[3];
@@ -28,6 +29,12 @@ function drag(ed, pts, extra = {}) {
 }
 
 const RED = { r: 255, g: 0, b: 0, a: 1 }, BLUE = { r: 0, g: 0, b: 255, a: 1 };
+
+test('shape tools have toolbox icons', () => {
+  for (const id of ['rect', 'roundrect', 'capsule', 'heart', 'cross', 'roundtri', 'ellipse', 'triangle']) {
+    assert.equal(hasIcon(id), true, id);
+  }
+});
 
 // ---------------------------------------------------------------- editor
 

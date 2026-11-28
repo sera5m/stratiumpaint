@@ -18,6 +18,10 @@ const P = {
   line: '<path d="M5 19L19 5"/>',
   rect: '<rect x="4" y="6" width="16" height="12"/>',
   roundrect: '<rect x="4" y="6" width="16" height="12" rx="4"/>',
+  capsule: '<rect x="7" y="4" width="10" height="16" rx="5"/>',
+  heart: '<path d="M12 19s-6.5-4.2-6.5-8.4A3.4 3.4 0 0112 8.2a3.4 3.4 0 016.5 2.4C18.5 14.8 12 19 12 19z"/>',
+  cross: '<path d="M9 3.5h6V9h5.5v6H15v5.5H9V15H3.5V9H9z"/>',
+  roundtri: '<path d="M10.3 6.4a2 2 0 013.4 0l5.4 9.6A2 2 0 0117.4 19H6.6a2 2 0 01-1.7-3z"/>',
   ellipse: '<ellipse cx="12" cy="12" rx="8.500" ry="6"/>',
   triangle: '<path d="M12 4l8 14H4z"/>',
   diamond: '<path d="M12 4l8 8-8 8-8-8z"/>',
@@ -47,6 +51,7 @@ const P = {
   reset: '<rect x="3" y="3" width="11" height="11"/><rect x="10" y="10" width="11" height="11" fill="currentColor" fill-opacity=".25"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
+  ai: '<path d="M12 3.2l1.1 3.7 3.7 1.1-3.7 1.1L12 12.8l-1.1-3.7-3.7-1.1 3.7-1.1z"/><path d="M18 14.2l.55 1.7 1.7.55-1.7.55L18 18.7l-.55-1.7-1.7-.55 1.7-.55z"/>',
 };
 
 /** An <svg> element for the named icon. */

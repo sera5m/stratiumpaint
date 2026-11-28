@@ -666,7 +666,7 @@ function shortcutsBody(cmds, ed) {
       row('Group / enter / leave', 'Ctrl+G / Tab / Shift+Tab'),
       row('Frame selected nodes', 'Ctrl+J'),
       row('Grab, snap while dragging', 'G, hold Ctrl'),
-      row('Viewer backdrop', 'V'),
+      row('Viewer behind the nodes (off until you press it)', 'V'),
       row('Sidebar', 'N'),
       row('View a node', 'Ctrl+Shift+click'),
       row('Undo a node edit', 'Ctrl+Z (does not undo paint)')),

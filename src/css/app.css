@@ -102,6 +102,7 @@ h3 { margin: 0; padding: 8px 10px 6px; font-size: 11px; font-weight: 600; letter
 .nodes-bar .btn { padding: 3px 10px; }
 .nodes-bar .btn.on { background: var(--accent-dim); }
 .nodes-model { display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: var(--bg-1); border-bottom: 1px solid var(--line); }
+.nodes-model[hidden] { display: none !important; }
 .nodes-model input[type="text"] { background: var(--bg-0); border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; min-width: 0; }
 .nodes-model .model-name { width: 190px; flex: none; }
 .nodes-model .model-task { flex: 1; }
@@ -128,6 +129,16 @@ h3 { margin: 0; padding: 8px 10px 6px; font-size: 11px; font-weight: 600; letter
 .nodes-side { width: 250px; overflow: auto; background: var(--bg-1); border-left: 1px solid var(--line); padding-bottom: 12px; }
 .nodes-side[hidden] { display: none; }
 .nodes-help, .nodes-error { margin: 0 10px 8px; }
+.nodes-preview { margin: 0 10px 8px; }
+.nodes-preview .node-thumb { width: 100%; margin: 0; background:
+  linear-gradient(45deg, #22262e 25%, transparent 25%),
+  linear-gradient(-45deg, #22262e 25%, transparent 25%),
+  linear-gradient(45deg, transparent 75%, #22262e 75%),
+  linear-gradient(-45deg, transparent 75%, #22262e 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+  background-color: #12141a;
+}
 .nodes-error { color: var(--danger); }
 .nodes-field { display: flex; flex-direction: column; align-items: stretch; gap: 3px; margin: 0 10px 8px; }
 .nodes-field input, .nodes-field select, .nodes-field textarea { width: 100%; background: var(--bg-0); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; }

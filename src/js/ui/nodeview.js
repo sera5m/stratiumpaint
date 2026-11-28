@@ -13,6 +13,7 @@ import { compileFormula, drawFormula } from '../nodes/formula.js';
 import { extractCommands, ollamaEndpoint, repairPrompt, runCommands, taskPrompt, checkModelName, agentReadout, formatAgentDebug, graphBrief } from '../nodes/agent.js';
 import { ollamaGenerate } from './platform.js';
 import { h } from './dom.js';
+import { icon } from './icons.js';
 
 function uiAccent() {
   if (typeof document === 'undefined') return '#4c9dff';
@@ -29,7 +30,9 @@ export class NodeView {
     this.panY = 30;
     this.zoom = 1;
     this.sideOpen = true;
-    this.backdrop = true;
+    // The picture lives in the side panel. V still paints it behind the nodes, off until asked.
+    this.backdrop = false;
+    this.modelOpen = false;
     this.values = new Map();
     this.errors = [];
     this.thumbs = new Map();
@@ -61,6 +64,7 @@ export class NodeView {
     this.ctx = this.canvas.getContext('2d');
     this.#bar();
     this.#model();
+    this.modelRow.hidden = true;
     this.#colorEditor();
     this.#listen();
     ed.on('doc', () => this.schedule());
@@ -604,8 +608,13 @@ export class NodeView {
 
   #bar() {
     this.crumb = h('span', { class: 'nodes-crumb' });
+    this.aiBtn = h('button', {
+      type: 'button', class: 'btn', title: 'Local model (Ollama). Hidden until you open it.',
+      'aria-label': 'Local model', 'aria-expanded': 'false',
+      onClick: () => this.#toggleModel(),
+    }, icon('ai', 16));
     this.backBtn = h('button', {
-      type: 'button', class: 'btn', title: 'Viewer backdrop (V)',
+      type: 'button', class: 'btn', title: 'Viewer behind the nodes (V). Off until you turn it on. The side panel always has the picture.',
       onClick: () => { this.backdrop = !this.backdrop; this.#syncBar(); this.draw(); },
     }, 'Backdrop');
     const apply = h('button', { type: 'button', class: 'btn primary', onClick: () => this.apply() }, 'Apply');
@@ -625,7 +634,7 @@ export class NodeView {
       h('button', { type: 'button', class: 'btn on', onClick: () => {} }, 'Nodes'),
       this.crumb, h('span', { class: 'opt-spacer' }),
       h('label', { class: 'opt' }, 'Time ', time),
-      this.backBtn, add, apply,
+      this.aiBtn, this.backBtn, add, apply,
     );
     this.#syncBar();
   }
@@ -653,6 +662,14 @@ export class NodeView {
       h('label', { class: 'opt', title: 'One more completion if a line fails' }, this.modelRetry, 'Retry'),
       this.modelBtn,
     );
+  }
+
+  #toggleModel() {
+    this.modelOpen = !this.modelOpen;
+    this.modelRow.hidden = !this.modelOpen;
+    this.aiBtn?.classList.toggle('on', this.modelOpen);
+    this.aiBtn?.setAttribute('aria-expanded', String(this.modelOpen));
+    if (this.modelOpen) this.modelTask?.focus();
   }
 
   #showAgent(state) {
@@ -768,6 +785,7 @@ export class NodeView {
 
   #syncBar() {
     this.backBtn?.classList.toggle('on', this.backdrop);
+    this.aiBtn?.classList.toggle('on', this.modelOpen);
     const g = this.graph();
     if (!g || !this.crumb) return;
     if (this.time && document.activeElement !== this.time) this.time.value = String(g.time || 0);
@@ -800,8 +818,10 @@ export class NodeView {
     const scope = currentScope(g);
     const node = scope.nodes.find((n) => n.id === g.selected[0]);
     const kids = [
+      h('h3', null, 'Preview'),
+      this.#graphPreview(g),
       h('h3', null, 'Node'),
-      h('p', { class: 'dim nodes-help' }, 'Shift+A add · drag a socket · M mute · H collapse · Ctrl+G group · Tab inside · G grab · Alt-drag cuts links · Ctrl+Shift-click views a node. Repeat on a generator tiles it. Nodes → Water Distortion builds a water set.'),
+      h('p', { class: 'dim nodes-help' }, 'Shift+A add · drag a socket · M mute · H collapse · Ctrl+G group · Tab inside · G grab · Alt-drag cuts links · Ctrl+Shift-click views a node. Repeat on a generator tiles it. Nodes → Water Distortion builds a water set. The picture stays in this panel. V paints it behind the nodes.'),
     ];
     if (!node) {
       kids.push(h('p', { class: 'dim' }, 'Nothing selected.'));
@@ -823,8 +843,11 @@ export class NodeView {
         style: { background: c || '#3a3f48' },
         onClick: () => { setColor(g, [node.id], c); this.#changed(); },
       }))));
-      const preview = this.#thumb(node, primaryOutput(this.values, node));
-      if (preview) kids.push(preview);
+      const head = this.#previewNode(g);
+      if (!head || head.id !== node.id) {
+        const preview = this.#thumb(node, primaryOutput(this.values, node));
+        if (preview) kids.push(preview);
+      }
     }
     this.side.replaceChildren(...kids);
     void sig;
@@ -1018,6 +1041,19 @@ export class NodeView {
     return canvas;
   }
 
+  /** Viewer first, otherwise the composite. Root graph, not the open group. */
+  #previewNode(g) {
+    return g.nodes.find((n) => n.type === 'viewer') || g.nodes.find((n) => n.type === 'composite') || null;
+  }
+
+  #graphPreview(g) {
+    const node = this.#previewNode(g);
+    if (!node) return h('p', { class: 'dim nodes-help' }, 'Add a Viewer to see the picture here.');
+    const canvas = this.#thumb(node, primaryOutput(this.values, node));
+    if (!canvas) return h('p', { class: 'dim nodes-help' }, 'The viewer has nothing to show yet.');
+    return h('div', { class: 'nodes-preview' }, canvas);
+  }
+
   draw() {
     const ctx = this.ctx;
     if (!ctx || !this.cw) return;
@@ -1160,10 +1196,6 @@ export class NodeView {
       const ch = (v) => Math.round(clamp(v, 0, 1) * 255);
       ctx.fillText(`R ${ch(rgb.r)}   G ${ch(rgb.g)}   B ${ch(rgb.b)}`, n.x + 10, y0 + 16);
       ctx.fillText(`A ${ch(rgb.a ?? 1)}`, n.x + 10, y0 + 32);
-    }
-    if (!n.collapsed && (n.type === 'viewer' || n.type === 'composite')) {
-      const thumb = this.thumbs.get(n.id);
-      if (thumb) ctx.drawImage(thumb, n.x + 8, n.y + b.h - 64, b.w - 16, 56);
     }
     const socks = socketsOf(n);
     ctx.font = '11px sans-serif';

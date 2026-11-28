@@ -1,6 +1,7 @@
 // Toolbox, tool options bar, layers / history / colours panels, document tabs and the status bar.
 import { GRADIENT_TYPES, GRADIENT_MODES, PATTERN_TYPES } from '../core/fill.js';
 import { maskBounds, rectMask } from '../core/mask.js';
+import { shapeFootprint } from '../core/xform.js';
 import { rgbToHex } from '../core/color.js';
 import { debounce, clear, h, raf } from './dom.js';
 import { icon } from './icons.js';
@@ -402,16 +403,17 @@ export function buildLayersPanel(root, ed, cmds) {
 }
 
 
-function shapeBox(meta) {
+/** The drag box, before the turn. The dialog edits this, not the turned footprint. */
+function shapeGeom(meta) {
   const x = Math.min(meta.x0, meta.x1), y = Math.min(meta.y0, meta.y1);
   return { x: Math.round(x), y: Math.round(y), w: Math.round(Math.abs(meta.x1 - meta.x0)) || 1, h: Math.round(Math.abs(meta.y1 - meta.y0)) || 1 };
 }
 
-/** Select the shape's bounds and switch to Move so its bounding box appears. */
+/** Select the painted footprint (stroke and turn included) and switch to Move. */
 function floatShape(ed, meta) {
   const doc = ed.doc;
   if (!doc) return;
-  const b = shapeBox(meta);
+  const b = shapeFootprint(meta);
   doc.setSelection(rectMask(doc.width, doc.height, b.x, b.y, b.x + b.w, b.y + b.h), 'Select');
   ed.setTool('move-pixels');
   ed.requestOverlay?.();
@@ -419,7 +421,7 @@ function floatShape(ed, meta) {
 }
 
 async function editShape(ed, meta) {
-  const b = shapeBox(meta);
+  const b = shapeGeom(meta);
   const values = { x: b.x, y: b.y, w: b.w, h: b.h, points: meta.sides || 5 };
   const fields = [
     { id: 'x', label: 'X', type: 'number' },

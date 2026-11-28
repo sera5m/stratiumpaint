@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DEG, normAngle, snapAngle, floatMatrix, invert, apply, boxCorners, rotatedBounds, toBoxFrame, fromBoxFrame, resampleFloat, transformMask } from '../src/js/core/xform.js';
+import { DEG, normAngle, snapAngle, floatMatrix, invert, apply, boxCorners, rotatedBounds, toBoxFrame, fromBoxFrame, resampleFloat, transformMask, shapePose, shapeFootprint } from '../src/js/core/xform.js';
 import { rectMask, maskBounds } from '../src/js/core/mask.js';
 import { Editor } from '../src/js/ui/editor.js';
 import { Doc } from '../src/js/doc/document.js';
@@ -40,6 +40,30 @@ test('corners, bounds and box frames agree', () => {
   const [lx, ly] = toBoxFrame(9, 2, box, 0.7);
   const [wx, wy] = fromBoxFrame(lx, ly, box, 0.7);
   close(wx, 9); close(wy, 2);
+});
+
+test('shape pose: invert mirrors a finished turn instead of reversing it', () => {
+  // A point down-right of the centre. +90° (clockwise on the canvas) sends it left and down.
+  const turned = apply(shapePose(50, 50, Math.PI / 2, false), 60, 60);
+  close(turned[0], 40); close(turned[1], 60);
+  // Mirror after the turn keeps that X and flips Y through the centre. Mirror-then-turn would
+  // put the point on the other side (x = 60).
+  const flipped = apply(shapePose(50, 50, Math.PI / 2, true), 60, 60);
+  close(flipped[0], 40); close(flipped[1], 40);
+  const plain = apply(shapePose(50, 50, 0, false), 60, 60);
+  close(plain[0], 60); close(plain[1], 60);
+  const up = apply(shapePose(50, 50, 0, true), 60, 40);
+  close(up[0], 60); close(up[1], 60);
+});
+
+test('shape footprint follows the turn, and invert does not move the box', () => {
+  const meta = { x0: 10, y0: 10, x1: 30, y1: 50, size: 1, angle: 0, invert: false };
+  const flat = shapeFootprint(meta);
+  // pad = ceil(0.5)+3 = 4, so the box grows by 4 on every side.
+  assert.deepEqual(flat, { x: 6, y: 6, w: 28, h: 48 });
+  const turned = shapeFootprint({ ...meta, angle: 90 });
+  assert.deepEqual(turned, shapeFootprint({ ...meta, angle: 90, invert: true }));
+  assert.ok(turned.w > flat.w && turned.h < flat.h, 'a quarter turn swaps the long side');
 });
 
 test('resample: no turn keeps the old exact path; a 90° turn moves pixels exactly', () => {

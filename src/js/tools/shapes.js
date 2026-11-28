@@ -1,7 +1,8 @@
 // Line, rectangle, rounded rectangle and ellipse. While dragging, the shape is drawn into a small
 // canvas the size of its bounds and shown as a *float* over its layer (Doc#setFloat), so it
 // previews in place (layers above, blend mode and opacity all apply) without touching the layer:
-// no layer copy at mouse-down, no pixel readback or CPU blend per frame. On release it is
+// the preview canvas is that shape's own tile. It owns the pixels it drew. The layer is not
+// written, and nothing else shares that buffer, until the shape is set down. On release it is
 // rasterized once into the layer and only that rectangle goes to history.
 // Box shapes can be drawn turned (Rotate option, degrees about the shape's centre); it is a
 // vector rotation of the path, so edges stay crisp. To turn a shape that is already drawn,
@@ -11,7 +12,7 @@ import { applyWrites, mirrorWrites } from '../core/symmetry.js';
 import { rectUnion, rectIntersect, rectGrow } from '../core/util.js';
 import { paintImage, rasterize, hardenAlpha, createCanvas } from '../doc/raster.js';
 import { layerRect, rgbaCss } from './common.js';
-import { rotatedBounds } from '../core/xform.js';
+import { rotatedBounds, shapePose } from '../core/xform.js';
 
 function roundRectPath(ctx, x, y, w, h, r) {
   ctx.moveTo(x + r, y);
@@ -285,8 +286,10 @@ function makeShape({ id, name, kind, key }) {
           ctx.beginPath(); ctx.rect(c.x, c.y, c.w, c.h); ctx.clip();
         }
         ctx.translate(-(piece.dx || 0), -(piece.dy || 0));
-        if (turn) { ctx.translate(gcx, gcy); ctx.rotate(turn); ctx.translate(-gcx, -gcy); }
-        if (invert) { ctx.translate(gcx, gcy); ctx.scale(1, -1); ctx.translate(-gcx, -gcy); }
+        // Turn in the shape's own coordinates, then mirror. The mirror must not
+        // come first or the angle runs backwards and the shape lands on the wrong side.
+        const pose = shapePose(gcx, gcy, turn, invert);
+        ctx.transform(pose[0], pose[1], pose[2], pose[3], pose[4], pose[5]);
         tracePath(ctx, kind, g.x0, g.y0, g.x1, g.y1, o.radius, o.sides || 5);
         paint(ctx);
         ctx.restore();
@@ -326,7 +329,8 @@ function makeShape({ id, name, kind, key }) {
       for (const pt of s.stamps) {
         const x0 = pt.x - size / 2, y0 = pt.y - size / 2, x1 = pt.x + size / 2, y1 = pt.y + size / 2;
         ctx.save();
-        if (invert) { ctx.translate(pt.x, pt.y); ctx.scale(1, -1); ctx.translate(-pt.x, -pt.y); }
+        const pose = shapePose(pt.x, pt.y, 0, invert);
+        ctx.transform(pose[0], pose[1], pose[2], pose[3], pose[4], pose[5]);
         tracePath(ctx, kind, x0, y0, x1, y1, o.radius, o.sides || 5);
         paint(ctx);
         ctx.restore();

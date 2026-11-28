@@ -63,6 +63,42 @@ export function rotatedBounds(box, angle = 0) {
   return { x: x0, y: y0, w: hi(Math.max(...xs)) - x0, h: hi(Math.max(...ys)) - y0 };
 }
 
+/**
+ * Canvas matrix for a shape drawn in its own box, then posed.
+ * The point is turned about (cx, cy) first. Invert mirrors Y after that turn,
+ * so a positive angle stays the same direction and only the finished pose flips.
+ * Doing the mirror first would run the turn in a flipped axis and place the
+ * shape on the wrong side of the centre.
+ * [a, b, c, d, e, f] is canvas order: x' = a·x + c·y + e, y' = b·x + d·y + f.
+ */
+export function shapePose(cx, cy, turn = 0, invert = false) {
+  const cos = Math.cos(turn), sin = Math.sin(turn);
+  const fy = invert ? -1 : 1;
+  const a = cos, b = fy * sin, c = -sin, d = fy * cos;
+  return [a, b, c, d, cx - a * cx - c * cy, cy - b * cx - d * cy];
+}
+
+/**
+ * Pixels a placed shape occupies: its box, the stroke pad, then the turn.
+ * Invert is a mirror about the centre and does not change this rectangle.
+ */
+export function shapeFootprint(meta) {
+  const x0 = Math.min(+meta.x0 || 0, +meta.x1 || 0);
+  const y0 = Math.min(+meta.y0 || 0, +meta.y1 || 0);
+  const w = Math.abs((+meta.x1 || 0) - (+meta.x0 || 0));
+  const h = Math.abs((+meta.y1 || 0) - (+meta.y0 || 0));
+  const pad = Math.ceil((+meta.size || 1) / 2) + 3;
+  const box = {
+    x: Math.floor(x0) - pad,
+    y: Math.floor(y0) - pad,
+    w: Math.ceil(w) + pad * 2,
+    h: Math.ceil(h) + pad * 2,
+  };
+  const turn = ((+meta.angle || 0) * Math.PI) / 180;
+  if (!turn || !(box.w > 0) || !(box.h > 0)) return { x: box.x, y: box.y, w: Math.max(1, box.w), h: Math.max(1, box.h) };
+  return rotatedBounds(box, turn);
+}
+
 /** A point in the box's own (unturned) frame: rotate it back about the box centre. */
 export function toBoxFrame(x, y, box, angle = 0) {
   if (!angle) return [x, y];

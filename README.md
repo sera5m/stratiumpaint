@@ -70,7 +70,7 @@ Shift+A search, drag sockets (drop on empty ground to search), box select,
 Alt-drag to cut links, Shift+D duplicate, copy and paste, mute (M),
 collapse (H), delete and delete-with-reconnect (Ctrl+X), reroute on a
 double-clicked wire, frames (Ctrl+J), groups (Ctrl+G, Tab in, Shift+Tab
-out), a viewer with a backdrop (V, or Ctrl+Shift-click a node), a sidebar
+out), a viewer in the side panel (V also paints it behind the nodes, and that stays off until you ask), a sidebar
 (N), colour tags, Ctrl to snap, and G to grab. It is not a path tracer, so
 there are no BSDF shaders, movie clips, render layers, Cryptomatte,
 tracking or physical defocus.
@@ -91,7 +91,7 @@ One JSON object per line, one JSON result per line. If Stratum is already
 open, the pipe is handed to that copy. Nodes → Run Script uses the same
 language in the browser. `{"cmd":"types"}` lists every node and socket.
 
-The node editor also has a short Ask row. Type an Ollama model name
+The node editor hides the local model behind an AI icon on the bar. Open it and type an Ollama model name
 (`qwen2.5-coder:7b`, or a small thinking model such as a DeepSeek distill)
 and a sentence. Stratum calls `http://127.0.0.1:11434` and runs the JSON
 lines that come back. The current graph is listed with each node's socket ids, and a
