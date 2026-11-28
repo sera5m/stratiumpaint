@@ -172,6 +172,15 @@ export const NODE_TYPES = {
     outputs: [sock('color', 'Color', 'color')],
     params: [num('lift', 'Lift', 0, -1, 1, 0.01), num('gamma', 'Gamma', 1, 0.01, 4, 0.01), num('gain', 'Gain', 1, 0, 4, 0.01)],
   },
+  levels: {
+    category: 'color', label: 'Levels',
+    inputs: [sock('color', 'Color', 'color')],
+    outputs: [sock('color', 'Color', 'color')],
+    params: [
+      num('black', 'Black', 0, 0, 1, 0.01), num('white', 'White', 1, 0, 1, 0.01),
+      num('gamma', 'Gamma', 1, 0.05, 4, 0.01),
+    ],
+  },
   rgb2bw: {
     category: 'color', label: 'RGB to BW',
     inputs: [sock('color', 'Color', 'color')],
@@ -254,13 +263,13 @@ export const NODE_TYPES = {
     category: 'texture', label: 'Noise',
     inputs: [sock('vector', 'Vector', 'vector'), sock('scale', 'Scale', 'value')],
     outputs: [sock('color', 'Color', 'color'), sock('fac', 'Fac', 'value')],
-    params: [num('scale', 'Scale', 5, 0.01, 200, 0.1), num('detail', 'Detail', 4, 1, 8, 1), num('seed', 'Seed', 0, 0, 999, 1)],
+    params: [num('scale', 'Scale', 5, 0.01, 200, 0.1), num('detail', 'Detail', 4, 1, 8, 1), num('seed', 'Seed', 0, 0, 999, 1), bool('tile', 'Repeat', true)],
   },
   voronoi: {
     category: 'texture', label: 'Voronoi',
     inputs: [sock('vector', 'Vector', 'vector')],
     outputs: [sock('distance', 'Distance', 'value'), sock('color', 'Color', 'color')],
-    params: [num('scale', 'Scale', 5, 0.01, 200, 0.1), num('seed', 'Seed', 0, 0, 999, 1)],
+    params: [num('scale', 'Scale', 5, 0.01, 200, 0.1), num('seed', 'Seed', 0, 0, 999, 1), bool('tile', 'Repeat', true)],
   },
   wave: {
     category: 'texture', label: 'Wave',
@@ -269,13 +278,14 @@ export const NODE_TYPES = {
     params: [
       sel('kind', 'Type', 'bands', [['bands', 'Bands'], ['rings', 'Rings']]),
       num('scale', 'Scale', 8, 0.01, 200, 0.1), num('phase', 'Phase', 0, -10, 10, 0.01),
+      bool('tile', 'Repeat', true),
     ],
   },
   checker: {
     category: 'texture', label: 'Checker',
     inputs: [sock('vector', 'Vector', 'vector'), sock('color1', 'Color 1', 'color'), sock('color2', 'Color 2', 'color')],
     outputs: [sock('color', 'Color', 'color'), sock('fac', 'Fac', 'value')],
-    params: [num('scale', 'Scale', 8, 0.1, 200, 0.1), col('color1', 'Color 1', 0.05, 0.05, 0.05, 1), col('color2', 'Color 2', 0.85, 0.85, 0.88, 1)],
+    params: [num('scale', 'Scale', 8, 0.1, 200, 0.1), col('color1', 'Color 1', 0.05, 0.05, 0.05, 1), col('color2', 'Color 2', 0.85, 0.85, 0.88, 1), bool('tile', 'Repeat', true)],
   },
   gradient: {
     category: 'texture', label: 'Gradient',
@@ -300,6 +310,29 @@ export const NODE_TYPES = {
     params: [
       num('scale', 'Scale', 6, 0.5, 80, 0.1), num('mortar', 'Mortar', 0.08, 0, 0.4, 0.01),
       col('color1', 'Brick', 0.55, 0.18, 0.12, 1), col('color2', 'Mortar', 0.75, 0.75, 0.72, 1),
+      bool('tile', 'Repeat', true),
+    ],
+  },
+  grunge: {
+    category: 'texture', label: 'Grunge',
+    inputs: [sock('vector', 'Vector', 'vector')],
+    outputs: [sock('color', 'Color', 'color'), sock('fac', 'Fac', 'value')],
+    params: [
+      num('scale', 'Scale', 4, 0.5, 64, 0.1), num('detail', 'Detail', 5, 1, 8, 1),
+      num('seed', 'Seed', 1, 0, 999, 1), bool('tile', 'Repeat', true),
+    ],
+  },
+  water: {
+    category: 'texture', label: 'Water',
+    inputs: [sock('vector', 'Vector', 'vector')],
+    outputs: [
+      sock('color', 'Color', 'color'), sock('height', 'Height', 'value'),
+      sock('normal', 'Normal', 'color'), sock('distort', 'Distort', 'color'),
+    ],
+    params: [
+      num('scale', 'Scale', 3, 0.5, 32, 0.1), num('detail', 'Detail', 4, 1, 6, 1),
+      num('ripples', 'Ripples', 6, 0, 24, 0.5), num('strength', 'Distort', 0.35, 0, 1, 0.01),
+      num('seed', 'Seed', 2, 0, 999, 1), bool('tile', 'Repeat', true),
     ],
   },
   whitenoise: {
@@ -375,7 +408,7 @@ export const NODE_TYPES = {
     category: 'filter', label: 'Blur',
     inputs: [sock('image', 'Image', 'image')],
     outputs: [sock('image', 'Image', 'image')],
-    params: [num('radius', 'Size', 4, 0, 32, 0.5)],
+    params: [num('radius', 'Size', 4, 0, 32, 0.5), bool('tile', 'Repeat', true)],
   },
   sharpen: {
     category: 'filter', label: 'Sharpen',
@@ -426,7 +459,31 @@ export const NODE_TYPES = {
     category: 'transform', label: 'Displace',
     inputs: [sock('image', 'Image', 'image'), sock('vector', 'Vector', 'vector')],
     outputs: [sock('image', 'Image', 'image')],
-    params: [num('strength', 'Scale', 0.1, -2, 2, 0.01)],
+    params: [num('strength', 'Scale', 0.1, -2, 2, 0.01), bool('tile', 'Repeat', true)],
+  },
+  tile: {
+    category: 'transform', label: 'Tile',
+    inputs: [sock('vector', 'Vector', 'vector')],
+    outputs: [sock('vector', 'Vector', 'vector')],
+    params: [num('repeat', 'Repeat', 2, 1, 64, 1), num('offset', 'Row Offset', 0, 0, 1, 0.01)],
+  },
+  warp: {
+    category: 'transform', label: 'Warp',
+    inputs: [sock('vector', 'Vector', 'vector'), sock('offset', 'Offset', 'color')],
+    outputs: [sock('vector', 'Vector', 'vector')],
+    params: [num('strength', 'Strength', 0.08, -1, 1, 0.005)],
+  },
+  normal: {
+    category: 'texture', label: 'Normal',
+    inputs: [sock('height', 'Height', 'image')],
+    outputs: [sock('normal', 'Normal', 'color')],
+    params: [num('strength', 'Strength', 1, 0, 8, 0.05), bool('tile', 'Repeat', true)],
+  },
+  seamless: {
+    category: 'filter', label: 'Make Seamless',
+    inputs: [sock('image', 'Image', 'image')],
+    outputs: [sock('image', 'Image', 'image')],
+    params: [num('margin', 'Blend', 0.15, 0.02, 0.5, 0.01)],
   },
   boxmask: {
     category: 'matte', label: 'Box Mask',

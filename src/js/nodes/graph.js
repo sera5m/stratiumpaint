@@ -586,3 +586,36 @@ export function matchSocket(node, dir, name) {
   if (list.length === 1) return list[0].id;
   return want;
 }
+
+function freshMaterialGraph(g) {
+  const types = (g.nodes || []).filter((n) => n.type !== 'frame').map((n) => n.type).sort();
+  return types.length === 3 && types[0] === 'checker' && types[1] === 'composite' && types[2] === 'viewer';
+}
+
+/** Drop a tileable water set on the graph. A still-default checker is replaced; anything else is left alone. */
+export function installWater(g) {
+  if (!g) return null;
+  g.path = [];
+  return edit(g, () => {
+    const fresh = freshMaterialGraph(g);
+    const water = addNode(g, 'water', { x: 48, y: 40, label: 'Water' });
+    if (fresh) {
+      const comp = g.nodes.find((n) => n.type === 'composite');
+      const view = g.nodes.find((n) => n.type === 'viewer');
+      if (comp) linkSockets(g, water.id, 'color', comp.id, 'image');
+      if (view) linkSockets(g, water.id, 'color', view.id, 'image');
+      const chk = g.nodes.find((n) => n.type === 'checker');
+      if (chk) {
+        g.nodes = g.nodes.filter((n) => n.id !== chk.id);
+        g.links = g.links.filter((l) => l.from !== chk.id && l.to !== chk.id);
+      }
+      const extra = addNode(g, 'viewer', { x: 420, y: 280, label: 'Distortion' });
+      linkSockets(g, water.id, 'distort', extra.id, 'image');
+    } else {
+      const extra = addNode(g, 'viewer', { x: 420, y: 40, label: 'Water' });
+      linkSockets(g, water.id, 'color', extra.id, 'image');
+    }
+    g.selected = [water.id];
+    return water;
+  });
+}

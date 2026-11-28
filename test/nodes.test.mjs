@@ -3,7 +3,7 @@ import test from 'node:test';
 import { Editor } from '../src/js/ui/editor.js';
 import { Doc } from '../src/js/doc/document.js';
 import { compileFormula, evalFormula, formulaEnv, parseFormula } from '../src/js/nodes/formula.js';
-import { ensureGraph, linkSockets, groupNodes, graphForSave } from '../src/js/nodes/graph.js';
+import { ensureGraph, installWater, linkSockets, groupNodes, graphForSave, addNode } from '../src/js/nodes/graph.js';
 import { evaluateGraph, makeContext, primaryOutput, summarize } from '../src/js/nodes/eval.js';
 import { executeLine } from '../src/js/nodes/script.js';
 import { encodeJob, decodeJob } from '../src/js/core/job.js';
@@ -234,4 +234,84 @@ test('a reply can hold several commands on one line, and a cut-off tail is kept'
   assert.match(debug, /stop: length/);
   assert.match(debug, /raw output/);
   assert.match(debug, /"id":"a"/);
+});
+
+function edgeGap(img) {
+  const w = img.width, h = img.height;
+  const at = (x, y) => img.data[(y * w + x) * 4];
+  let seam = 0, near = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) {
+    seam += Math.abs(at(0, y) - at(w - 1, y));
+    near += Math.abs(at(0, y) - at(1, y));
+    seam += Math.abs(at(y % w, 0) - at(y % w, h - 1));
+    near += Math.abs(at(y % w, 0) - at(y % w, 1));
+    n += 2;
+  }
+  return { seam: seam / n, near: near / n };
+}
+
+test('tiled noise meets its own edges, and a photo seam can be closed', () => {
+  const doc = new Doc(32, 32);
+  const noise = { id: 'n', type: 'noise', x: 0, y: 0, params: { scale: 4, detail: 3, seed: 2, tile: true } };
+  let ev = evaluateGraph({ nodes: [noise], links: [] }, makeContext(doc, 32, 32));
+  assert.equal(ev.errors.length, 0, JSON.stringify(ev.errors));
+  const gap = edgeGap(ev.values.get('n').color);
+  assert.ok(gap.near > 0.001, JSON.stringify(gap));
+  assert.ok(gap.seam < gap.near * 2.5 + 0.02, JSON.stringify(gap));
+
+  const open = { id: 'o', type: 'noise', x: 0, y: 0, params: { scale: 4.7, detail: 4, seed: 1, tile: false } };
+  const sea = { id: 's', type: 'seamless', x: 0, y: 0, params: { margin: 0.25 } };
+  ev = evaluateGraph({
+    nodes: [open, sea],
+    links: [{ id: 'l', from: 'o', out: 'color', to: 's', in: 'image' }],
+  }, makeContext(doc, 32, 32));
+  assert.equal(ev.errors.length, 0, JSON.stringify(ev.errors));
+  const raw = edgeGap(ev.values.get('o').color);
+  const closed = edgeGap(ev.values.get('s').image);
+  assert.ok(closed.seam < raw.seam, JSON.stringify({ raw, closed }));
+  assert.ok(closed.seam < closed.near * 2.5 + 0.02, JSON.stringify(closed));
+
+  const tile = { id: 't', type: 'tile', x: 0, y: 0, params: { repeat: 2, offset: 0 } };
+  ev = evaluateGraph({ nodes: [tile], links: [] }, makeContext(doc, 32, 32));
+  const uv = ev.values.get('t').vector;
+  const left = uv.data[0];
+  const mid = uv.data[((16 * 32) + 0) * 4];
+  assert.ok(left < 0.1 && mid < 0.15, JSON.stringify({ left, mid }));
+});
+
+test('water distortion repeats and stays centered on 0.5', () => {
+  const doc = new Doc(32, 32);
+  const g = ensureGraph(doc);
+  const water = installWater(g);
+  assert.equal(water.type, 'water');
+  assert.equal(g.nodes.some((n) => n.type === 'checker'), false);
+  assert.equal(g.undo.length, 1);
+  const comp = g.nodes.find((n) => n.id === 'comp');
+  const distortView = g.nodes.find((n) => n.label === 'Distortion');
+  assert.ok(distortView);
+  const ev = evaluateGraph(g, makeContext(doc, 32, 32));
+  assert.equal(ev.errors.length, 0, JSON.stringify(ev.errors));
+  const gap = edgeGap(ev.values.get(comp.id).image);
+  assert.ok(gap.seam < gap.near * 2.5 + 0.03, JSON.stringify(gap));
+  const distort = ev.values.get(distortView.id).image;
+  let sum = 0, n = 0;
+  for (let i = 0; i < distort.data.length; i += 4) {
+    sum += distort.data[i] + distort.data[i + 1];
+    n += 2;
+  }
+  const mean = sum / n;
+  assert.ok(mean > 0.35 && mean < 0.65, mean);
+  const normal = ev.values.get(water.id).normal;
+  let z = 0;
+  for (let i = 0; i < normal.data.length; i += 4) z += normal.data[i + 2];
+  assert.ok(z / (normal.data.length / 4) > 0.5);
+
+  const used = new Doc(8, 8);
+  const busy = ensureGraph(used);
+  addNode(busy, 'rgb', { id: 'red' });
+  const kept = busy.links.filter((l) => l.to === 'comp' && l.in === 'image').map((l) => l.from);
+  installWater(busy);
+  const after = busy.links.filter((l) => l.to === 'comp' && l.in === 'image').map((l) => l.from);
+  assert.deepEqual(after, kept);
+  assert.equal(busy.nodes.filter((n) => n.type === 'water').length, 1);
 });

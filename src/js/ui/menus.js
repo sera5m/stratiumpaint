@@ -11,7 +11,7 @@ export const MENUS = [
   ['Image', ['crop', '-', 'resize', 'canvasSize', '-', 'flipH', 'flipV', '-', 'rotateCW', 'rotateCCW', 'rotate180', '-', 'removeBg', '-', 'flatten']],
   ['Model', ['openModel', 'demoModel', 'reunwrap', '-', 'addModelImage', 'newModelImage', 'modelRaise', 'modelLower', 'limitFaces', '-', 'saveCamera', 'useCamera', 'projectImage', '-', 'layoutSplit', 'layout2d', 'layout3d', '-', 'uvLines', 'unmount']],
   ['Layers', ['layerAdd', 'layerDelete', 'layerDuplicate', 'layerMerge', '-', 'layerUp', 'layerDown', '-', 'layerProps']],
-  ['Nodes', ['viewNodes', 'nodeAdd', 'applyNodes', 'runScript']],
+  ['Nodes', ['viewNodes', 'nodeAdd', 'waterNodes', 'applyNodes', 'runScript']],
   ['Adjustments', ['wholeImage', '-', ...ADJUSTMENTS.map((s) => `adj:${s.id}`)]],
   ['Effects', ['wholeImage', '-', ...EFFECT_CATEGORIES.map((cat) => ({ label: cat, items: EFFECTS.filter((e) => e.category === cat).map((e) => `fx:${e.id}`) }))]],
   ['Help', ['shortcuts', 'checkUpdate', '-', 'uninstall', 'about']],

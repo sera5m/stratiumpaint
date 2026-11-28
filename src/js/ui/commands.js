@@ -19,7 +19,7 @@ import { STORAGE_KEY as RENDERER_KEY } from '../gpu/backend.js';
 import { adjustOnGPU, GPU_ADJUST_IDS } from '../gpu/filters.js';
 import { cloneImage } from '../core/image.js';
 import { executeLine } from '../nodes/script.js';
-import { canRedoGraph, canUndoGraph, ensureGraph, markGraph, redoGraph, undoGraph } from '../nodes/graph.js';
+import { canRedoGraph, canUndoGraph, ensureGraph, installWater, markGraph, redoGraph, undoGraph } from '../nodes/graph.js';
 
 const base = (path) => path.split(/[\\/]/).pop();
 
@@ -542,6 +542,13 @@ export function createCommands({ ed, view }) {
     shortcut: 'Shift+N', enabled: () => true, checked: () => ed.surfaceMode === 'nodes',
   });
   add('nodeAdd', 'Add Node…', () => { showNodes(); ed.nodeView?.openSearch(180, 96); }, { enabled: () => true });
+  add('waterNodes', 'Water Distortion', () => {
+    showNodes();
+    installWater(ensureGraph(ed.doc));
+    markGraph(ed.doc);
+    ed.emit('nodes');
+    ed.toast('Water colour is on Composite. Distortion is the RG map — 0.5 means no offset.');
+  }, { enabled: () => true });
   add('applyNodes', 'Apply to Layer', () => { showNodes(); ed.nodeView?.apply(); }, { enabled: () => true });
   add('runScript', 'Run Script…', () => scriptDialog(ed), { enabled: () => true });
 
@@ -679,7 +686,7 @@ function shortcutsBody(cmds, ed) {
 function aboutBody() {
   return h('div', { class: 'about' },
     h('p', null, 'Stratum is a layered raster image editor in the spirit of Paint.NET, built for Linux.'),
-    h('p', null, 'View → Node Editor is a function compositor: textures, colour, blur and a LaTeX formula node, mixed and applied onto the active layer. Nodes → Run Script, or a pipe into the desktop app (stratum --script), speaks the same JSON commands so a local model can drive it.'),
+    h('p', null, 'View → Node Editor is a function compositor: textures, colour, blur and a LaTeX formula node, mixed and applied onto the active layer. Noise, grunge and water repeat, so a texture can tile. Nodes → Water Distortion builds that water set (colour, height, normal, and an RG distortion map). Nodes → Run Script, or a pipe into the desktop app (stratum --script), speaks the same JSON commands so a local model can drive it.'),
     h('p', null, 'Model → Open Model reads OBJ, JSON, STL, FBX and GLB. STL and FBX have no UVs, so Stratum unwraps the triangles it finds. A GLB keeps the UVs it already has, and objects that shared one texture are split apart so paint on one does not show on the others. The cube on the model snaps the view. Help → Check for Updates keeps the desktop app current.'),
     h('p', { class: 'dim' }, 'Runs on Electron; the editing core has no dependencies.'));
 }

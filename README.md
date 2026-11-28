@@ -52,6 +52,19 @@ the body takes hex or 0–255 channels including alpha. Apply writes the
 Composite node onto the active layer, and a selection limits that write.
 Ctrl+Z in the node editor undoes the graph, not the paint.
 
+Noise, Voronoi, Wave, Checker, Brick and Grunge repeat, so the right edge
+meets the left when the texture is tiled. Turn Repeat off for a one-shot
+pattern. Tile repeats a coordinate, Warp pushes it with an RG or grey
+offset (0.5 is still), Normal builds a tangent-space normal from a height,
+and Make Seamless crossfades a photo so its borders match. Levels is a
+black point, white point and gamma. Water draws a tileable set in one node:
+colour, height, normal, and an RG distortion map, again with 0.5 meaning
+no offset. Nodes → Water Distortion puts that on a fresh graph (it leaves
+a graph you have already built alone, and adds a viewer instead). This is
+a tiling material graph, not every filter in Substance Designer. Photograph
+packs are not bundled. [Poly Haven](https://polyhaven.com/) and
+[ambientCG](https://ambientcg.com/) are CC0 if you want real photos.
+
 The editor copies the Blender interactions that matter for a raster graph:
 Shift+A search, drag sockets (drop on empty ground to search), box select,
 Alt-drag to cut links, Shift+D duplicate, copy and paste, mute (M),

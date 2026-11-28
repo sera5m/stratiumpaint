@@ -134,6 +134,7 @@ function evalNode(node, inputs, ctx) {
     case 'colorramp': return rampNode(inputs.fac, p.stops, w, h);
     case 'curves': return { color: colorMap(inputs.color, w, h, (c) => curvePx(c, p.curve)) };
     case 'colorbalance': return { color: colorMap(inputs.color, w, h, (c) => balancePx(c, p)) };
+    case 'levels': return levelsNode(node, inputs, w, h);
     case 'rgb2bw': return { value: bwNode(inputs.color, w, h) };
     case 'math': return { value: mathNode(node, inputs, w, h) };
     case 'maprange': return { value: mapRangeNode(node, inputs, w, h) };
@@ -151,13 +152,15 @@ function evalNode(node, inputs, ctx) {
     case 'gradient': return gradientNode(node, inputs, ctx);
     case 'brick': return brickNode(node, inputs, ctx);
     case 'whitenoise': return whiteNode(node, inputs, ctx);
+    case 'grunge': return grungeNode(node, inputs, ctx);
+    case 'water': return waterNode(node, inputs, ctx);
     case 'circle': return shapeNode(node, inputs, ctx, 'circle');
     case 'oval': return shapeNode(node, inputs, ctx, 'oval');
     case 'triangle': return shapeNode(node, inputs, ctx, 'triangle');
     case 'ngon': return shapeNode(node, inputs, ctx, 'ngon');
     case 'line': return shapeNode(node, inputs, ctx, 'line');
     case 'curve': return shapeNode(node, inputs, ctx, 'curve');
-    case 'blur': return { image: blurImage(asImage(inputs.image, w, h), Math.round((p.radius || 0) * (ctx.scale || 1))) };
+    case 'blur': return { image: blurImage(asImage(inputs.image, w, h), Math.round((p.radius || 0) * (ctx.scale || 1)), p.tile === true) };
     case 'sharpen': return { image: sharpenImage(inputs.image, p, ctx) };
     case 'pixelate': return { image: pixelate(inputs.image, p.cells || 16, w, h) };
     case 'glare': return { image: glare(inputs.image, p, ctx) };
@@ -166,6 +169,10 @@ function evalNode(node, inputs, ctx) {
     case 'flip': return { image: flipImage(inputs.image, p, w, h) };
     case 'crop': return { image: cropNode(inputs.image, p, w, h) };
     case 'displace': return { image: displace(inputs, p, w, h) };
+    case 'tile': return tileNode(node, inputs, ctx);
+    case 'warp': return warpNode(node, inputs, ctx);
+    case 'normal': return normalNode(node, inputs, ctx);
+    case 'seamless': return { image: seamlessNode(node, inputs, ctx) };
     case 'boxmask': return { mask: maskImage(w, h, (u, v) => boxMask(u, v, p)) };
     case 'ellipsemask': return { mask: maskImage(w, h, (u, v) => ellipseMask(u, v, p)) };
     case 'chromakey': return keyNode(inputs.image, w, h, (c) => chroma(c, p));
@@ -765,82 +772,117 @@ function vectorMath(node, inputs, w, h) {
   return { vector, value };
 }
 
+function wrapIndex(i, period) {
+  if (!period) return i;
+  const p = period | 0;
+  return ((i % p) + p) % p;
+}
+function fract(n) { return n - Math.floor(n); }
+
 function hash(ix, iy, seed) {
   let n = (ix | 0) * 374761393 + (iy | 0) * 668265263 + (seed | 0) * 1442695041;
   n = Math.imul(n ^ (n >>> 13), 1274126177);
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
-function valueNoise(x, y, seed) {
+function valueNoise(x, y, seed, period = 0) {
   const x0 = Math.floor(x), y0 = Math.floor(y);
   const fx = x - x0, fy = y - y0;
   const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-  const a = hash(x0, y0, seed), b = hash(x0 + 1, y0, seed);
-  const c = hash(x0, y0 + 1, seed), d = hash(x0 + 1, y0 + 1, seed);
+  const a = hash(wrapIndex(x0, period), wrapIndex(y0, period), seed);
+  const b = hash(wrapIndex(x0 + 1, period), wrapIndex(y0, period), seed);
+  const c = hash(wrapIndex(x0, period), wrapIndex(y0 + 1, period), seed);
+  const d = hash(wrapIndex(x0 + 1, period), wrapIndex(y0 + 1, period), seed);
   return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
-function fbm(x, y, seed, octaves) {
+function fbm(x, y, seed, octaves, period = 0) {
   let a = 0, amp = 0.5, f = 1, sum = 0;
   const n = clamp(octaves | 0, 1, 8);
   for (let i = 0; i < n; i++) {
-    a += valueNoise(x * f, y * f, seed + i * 19) * amp;
+    const per = period ? Math.max(1, Math.round(period * f)) : 0;
+    a += valueNoise(x * f, y * f, seed + i * 19, per) * amp;
     sum += amp; amp *= 0.5; f *= 2;
   }
   return a / sum;
 }
 
+/** Whole repeats across the picture. A fractional scale cannot meet its own edges. */
+function tileCells(scale, tile) {
+  const s = Math.max(0.01, num(scale));
+  return tile ? Math.max(1, Math.round(s)) : 0;
+}
+
 function noiseNode(node, inputs, ctx) {
   const p = node.params || {};
+  const tile = p.tile !== false;
   const fac = imageOf(ctx.width, ctx.height, (u, v, x, y) => {
     const uv = uvOf(inputs, u, v, y * ctx.width + x);
     const scale = inputs.scale != null ? numAt(inputs.scale, y * ctx.width + x) : num(p.scale || 5);
-    const n = fbm(uv[0] * scale, uv[1] * scale, num(p.seed), num(p.detail || 4));
+    const cells = tileCells(scale, tile && inputs.scale == null);
+    const su = cells ? fract(uv[0]) * cells : uv[0] * scale;
+    const sv = cells ? fract(uv[1]) * cells : uv[1] * scale;
+    const n = fbm(su, sv, num(p.seed), num(p.detail || 4), cells);
     return [n, n, n, 1];
   });
   return { color: fac, fac };
 }
 function voronoiNode(node, inputs, ctx) {
   const p = node.params || {};
-  const color = imageOf(ctx.width, ctx.height, (u, v, x, y) => {
-    const uv = uvOf(inputs, u, v, y * ctx.width + x);
-    const scale = Math.max(0.01, num(p.scale || 5));
-    const cx = uv[0] * scale, cy = uv[1] * scale;
-    const ix = Math.floor(cx), iy = Math.floor(cy);
-    let best = 8, id = 0;
-    for (let oy = -1; oy <= 1; oy++) {
-      for (let ox = -1; ox <= 1; ox++) {
-        const jx = hash(ix + ox, iy + oy, num(p.seed));
-        const jy = hash(ix + ox, iy + oy, num(p.seed) + 101);
-        const px = ix + ox + jx, py = iy + oy + jy;
-        const d = Math.hypot(cx - px, cy - py);
-        if (d < best) { best = d; id = hash(ix + ox + 3, iy + oy + 5, num(p.seed) + 7); }
+  const tile = p.tile !== false;
+  const scale = Math.max(0.01, num(p.scale || 5));
+  const cells = tileCells(scale, tile);
+  const seed = num(p.seed);
+  const w = ctx.width, h = ctx.height;
+  const dist = new Float32Array(w * h * 4);
+  const color = new Float32Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const v = (y + 0.5) / h;
+    for (let x = 0; x < w; x++) {
+      const uv = uvOf(inputs, (x + 0.5) / w, v, y * w + x);
+      const su = cells ? fract(uv[0]) * cells : uv[0] * scale;
+      const sv = cells ? fract(uv[1]) * cells : uv[1] * scale;
+      const ix = Math.floor(su), iy = Math.floor(sv);
+      let best = 8, id = 0;
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const fx = wrapIndex(ix + ox, cells);
+          const fy = wrapIndex(iy + oy, cells);
+          const px = ix + ox + hash(fx, fy, seed);
+          const py = iy + oy + hash(fx, fy, seed + 101);
+          const d = Math.hypot(su - px, sv - py);
+          if (d < best) {
+            best = d;
+            id = hash(wrapIndex(ix + ox + 3, cells), wrapIndex(iy + oy + 5, cells), seed + 7);
+          }
+        }
       }
+      const o = (y * w + x) * 4;
+      dist[o] = dist[o + 1] = dist[o + 2] = best;
+      dist[o + 3] = 1;
+      color[o] = color[o + 1] = color[o + 2] = id;
+      color[o + 3] = 1;
     }
-    return [id, id, id, 1];
-  });
-  const distance = imageOf(ctx.width, ctx.height, (u, v, x, y) => {
-    const uv = uvOf(inputs, u, v, y * ctx.width + x);
-    const scale = Math.max(0.01, num(p.scale || 5));
-    const cx = uv[0] * scale, cy = uv[1] * scale;
-    const ix = Math.floor(cx), iy = Math.floor(cy);
-    let best = 8;
-    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
-      const px = ix + ox + hash(ix + ox, iy + oy, num(p.seed));
-      const py = iy + oy + hash(ix + ox, iy + oy, num(p.seed) + 101);
-      best = Math.min(best, Math.hypot(cx - px, cy - py));
-    }
-    return [best, best, best, 1];
-  });
-  return { distance, color };
+  }
+  return {
+    distance: { kind: 'image', width: w, height: h, data: dist },
+    color: { kind: 'image', width: w, height: h, data: color },
+  };
 }
 function waveNode(node, inputs, ctx) {
   const p = node.params || {};
+  const tile = p.tile !== false;
   const fac = imageOf(ctx.width, ctx.height, (u, v, x, y) => {
     const uv = uvOf(inputs, u, v, y * ctx.width + x);
     const scale = num(p.scale || 8);
     const phase = num(p.phase);
-    const t = p.kind === 'rings'
-      ? Math.hypot(uv[0] - 0.5, uv[1] - 0.5) * scale
-      : uv[0] * scale;
+    let t;
+    if (p.kind === 'rings') {
+      const uu = tile ? fract(uv[0]) : uv[0];
+      const vv = tile ? fract(uv[1]) : uv[1];
+      t = Math.hypot(uu - 0.5, vv - 0.5) * (tile ? Math.max(1, Math.round(scale)) : scale);
+    } else {
+      const cells = tileCells(scale, tile);
+      t = cells ? fract(uv[0]) * cells : uv[0] * scale;
+    }
     const n = 0.5 + 0.5 * Math.sin((t + phase) * Math.PI * 2);
     return [n, n, n, 1];
   });
@@ -849,11 +891,15 @@ function waveNode(node, inputs, ctx) {
 function checkerNode(node, inputs, ctx) {
   const p = node.params || {};
   const c1 = colorOf(p.color1), c2 = colorOf(p.color2);
+  const tile = p.tile !== false;
   const fac = imageOf(ctx.width, ctx.height, (u, v, x, y) => {
     const i = y * ctx.width + x;
     const uv = uvOf(inputs, u, v, i);
     const scale = Math.max(0.0001, num(p.scale || 8));
-    const on = (Math.floor(uv[0] * scale) + Math.floor(uv[1] * scale)) & 1;
+    const cells = tile ? Math.max(1, Math.round(scale)) : scale;
+    const u0 = tile ? fract(uv[0]) : uv[0];
+    const v0 = tile ? fract(uv[1]) : uv[1];
+    const on = (Math.floor(u0 * cells) + Math.floor(v0 * cells)) & 1;
     const A = inputs.color1 ? pxAt(inputs.color1, i) : [c1.r, c1.g, c1.b, c1.a];
     const B = inputs.color2 ? pxAt(inputs.color2, i) : [c2.r, c2.g, c2.b, c2.a];
     return on ? B : A;
@@ -1049,14 +1095,19 @@ function sdNgon(px, py, r, n, rot) {
 function brickNode(node, inputs, ctx) {
   const p = node.params || {};
   const c1 = colorOf(p.color1), c2 = colorOf(p.color2);
+  const tile = p.tile !== false;
   const fac = imageOf(ctx.width, ctx.height, (u, v, x, y) => {
     const i = y * ctx.width + x;
     const uv = uvOf(inputs, u, v, i);
     const scale = Math.max(0.5, num(p.scale || 6));
+    const cells = tile ? Math.max(1, Math.round(scale)) : 0;
+    const su = cells ? fract(uv[0]) : uv[0];
+    const sv = cells ? fract(uv[1]) : uv[1];
+    const s = cells || scale;
     const mortar = clamp(num(p.mortar ?? 0.08), 0, 0.45);
-    const row = Math.floor(uv[1] * scale);
-    const uu = uv[0] + (row & 1 ? 0.5 / scale : 0);
-    const fx = (uu * scale) % 1, fy = (uv[1] * scale) % 1;
+    const row = Math.floor(sv * s);
+    const uu = su + (row & 1 ? 0.5 / s : 0);
+    const fx = fract(uu * s), fy = fract(sv * s);
     const brick = fx > mortar && fx < 1 - mortar * 0.2 && fy > mortar;
     const A = inputs.color1 ? pxAt(inputs.color1, i) : [c1.r, c1.g, c1.b, c1.a];
     const B = inputs.color2 ? pxAt(inputs.color2, i) : [c2.r, c2.g, c2.b, c2.a];
@@ -1076,23 +1127,26 @@ function whiteNode(node, inputs, ctx) {
   return { color, value: channelLike(color, (c) => c[0]) };
 }
 
-function sampleBilinear(img, u, v) {
+function sampleBilinear(img, u, v, wrap = false) {
   if (!img) return [0, 0, 0, 0];
   const w = img.width, h = img.height;
-  const x = clamp(u, 0, 1) * w - 0.5;
-  const y = clamp(v, 0, 1) * h - 0.5;
-  const x0 = clamp(Math.floor(x), 0, w - 1), y0 = clamp(Math.floor(y), 0, h - 1);
-  const x1 = clamp(x0 + 1, 0, w - 1), y1 = clamp(y0 + 1, 0, h - 1);
-  const fx = x - Math.floor(x), fy = y - Math.floor(y);
+  const x = (wrap ? fract(u) : clamp(u, 0, 1)) * w - 0.5;
+  const y = (wrap ? fract(v) : clamp(v, 0, 1)) * h - 0.5;
+  const x0f = Math.floor(x), y0f = Math.floor(y);
+  const fx = x - x0f, fy = y - y0f;
+  const ix = (i, n) => (wrap ? ((i % n) + n) % n : clamp(i, 0, n - 1));
+  const x0 = ix(x0f, w), y0 = ix(y0f, h);
+  const x1 = ix(x0f + 1, w), y1 = ix(y0f + 1, h);
   const at = (xx, yy) => { const o = (yy * w + xx) * 4; return [img.data[o], img.data[o + 1], img.data[o + 2], img.data[o + 3]]; };
   const a = at(x0, y0), b = at(x1, y0), c = at(x0, y1), d = at(x1, y1);
   const lerp = (p, q, t) => p + (q - p) * t;
   return [0, 1, 2, 3].map((k) => lerp(lerp(a[k], b[k], fx), lerp(c[k], d[k], fx), fy));
 }
 
-function boxBlur(img, radius) {
+function boxBlur(img, radius, wrap = false) {
   const r = Math.max(0, Math.min(32, radius | 0));
   if (!img || r < 1) return img;
+  const ix = (i, n) => ((i % n) + n) % n;
   const pass = (src, horizontal) => {
     const w = src.width, h = src.height;
     const data = new Float32Array(src.data.length);
@@ -1101,8 +1155,8 @@ function boxBlur(img, radius) {
       for (let x = 0; x < w; x++) {
         let R = 0, G = 0, B = 0, A = 0;
         for (let k = -r; k <= r; k++) {
-          const xx = horizontal ? clamp(x + k, 0, w - 1) : x;
-          const yy = horizontal ? y : clamp(y + k, 0, h - 1);
+          const xx = horizontal ? (wrap ? ix(x + k, w) : clamp(x + k, 0, w - 1)) : x;
+          const yy = horizontal ? y : (wrap ? ix(y + k, h) : clamp(y + k, 0, h - 1));
           const o = (yy * w + xx) * 4;
           R += src.data[o]; G += src.data[o + 1]; B += src.data[o + 2]; A += src.data[o + 3];
         }
@@ -1114,7 +1168,7 @@ function boxBlur(img, radius) {
   };
   return pass(pass(img, true), false);
 }
-function blurImage(img, radius) { return boxBlur(img, radius); }
+function blurImage(img, radius, wrap = false) { return boxBlur(img, radius, wrap); }
 
 function sharpenImage(v, p, ctx) {
   const src = asImage(v, ctx.width, ctx.height);
@@ -1203,10 +1257,175 @@ function cropNode(v, p, w, h) {
 function displace(inputs, p, w, h) {
   const src = asImage(inputs.image, w, h);
   const strength = num(p.strength ?? 0.1);
+  const wrap = p.tile !== false;
   return imageOf(w, h, (u, v, x, y) => {
     const d = pxAt(inputs.vector, y * w + x);
-    return sampleBilinear(src, u + (d[0] - 0.5) * strength, v + (d[1] - 0.5) * strength);
+    return sampleBilinear(src, u + (d[0] - 0.5) * strength, v + (d[1] - 0.5) * strength, wrap);
   });
+}
+
+function levelsNode(node, inputs, w, h) {
+  const p = node.params || {};
+  const black = num(p.black);
+  const white = num(p.white ?? 1);
+  const gamma = Math.max(0.05, num(p.gamma || 1));
+  const span = (white - black) || 1;
+  return {
+    color: colorMap(inputs.color, w, h, (c) => {
+      const ch = (v) => Math.pow(clamp((v - black) / span, 0, 1), 1 / gamma);
+      return [ch(c[0]), ch(c[1]), ch(c[2]), c[3]];
+    }),
+  };
+}
+
+function tileNode(node, inputs, ctx) {
+  const p = node.params || {};
+  const repeat = Math.max(1, Math.round(num(p.repeat || 2)));
+  const offset = num(p.offset);
+  const w = ctx.width, h = ctx.height;
+  const vector = imageOf(w, h, (u, v, x, y) => {
+    const uv = uvOf(inputs, u, v, y * w + x);
+    const fv = fract(uv[1]) * repeat;
+    const row = Math.floor(fv);
+    const fu = fract(uv[0]) * repeat + ((row & 1) ? offset : 0);
+    return [fract(fu), fract(fv), 0, 1];
+  });
+  return { vector };
+}
+
+function warpNode(node, inputs, ctx) {
+  const strength = num((node.params || {}).strength ?? 0.08);
+  const w = ctx.width, h = ctx.height;
+  const vector = imageOf(w, h, (u, v, x, y) => {
+    const i = y * w + x;
+    const uv = uvOf(inputs, u, v, i);
+    if (!inputs.offset || !strength) return [fract(uv[0]), fract(uv[1]), 0, 1];
+    const d = pxAt(inputs.offset, i);
+    const gray = Math.abs(d[0] - d[1]) < 1e-5 && Math.abs(d[1] - d[2]) < 1e-5;
+    const ox = (d[0] - 0.5) * strength;
+    const oy = ((gray ? d[0] : d[1]) - 0.5) * strength;
+    return [fract(uv[0] + ox), fract(uv[1] + oy), 0, 1];
+  });
+  return { vector };
+}
+
+function sampleChannel(img, x, y, wrap) {
+  const w = img.width, h = img.height;
+  const xx = wrap ? ((x % w) + w) % w : clamp(x, 0, w - 1);
+  const yy = wrap ? ((y % h) + h) % h : clamp(y, 0, h - 1);
+  return img.data[(yy * w + xx) * 4];
+}
+
+function normalFrom(img, strength, wrap) {
+  const w = img.width, h = img.height;
+  return imageOf(w, h, (_u, _v, x, y) => {
+    const nx = (sampleChannel(img, x - 1, y, wrap) - sampleChannel(img, x + 1, y, wrap)) * strength;
+    const ny = (sampleChannel(img, x, y - 1, wrap) - sampleChannel(img, x, y + 1, wrap)) * strength;
+    const nz = 1;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    return [nx / len * 0.5 + 0.5, ny / len * 0.5 + 0.5, nz / len * 0.5 + 0.5, 1];
+  });
+}
+
+function normalNode(node, inputs, ctx) {
+  const p = node.params || {};
+  const src = asImage(inputs.height, ctx.width, ctx.height);
+  return { normal: normalFrom(src, num(p.strength ?? 1), p.tile !== false) };
+}
+
+/** Crossfade each border with the opposite half so a photo can tile. Wrapping the same texel would not move the seam. */
+function seamlessNode(node, inputs, ctx) {
+  const src = asImage(inputs.image, ctx.width, ctx.height);
+  const w = src.width, h = src.height;
+  const margin = clamp(num((node.params || {}).margin ?? 0.15), 0.02, 0.49);
+  const hx = Math.round(w / 2), hy = Math.round(h / 2);
+  const at = (x, y) => {
+    const xx = ((x % w) + w) % w;
+    const yy = ((y % h) + h) % h;
+    const o = (yy * w + xx) * 4;
+    return [src.data[o], src.data[o + 1], src.data[o + 2], src.data[o + 3]];
+  };
+  return imageOf(w, h, (_u, _v, x, y) => {
+    const base = at(x, y);
+    const opp = at(x + hx, y + hy);
+    const dx = Math.min(x + 0.5, w - (x + 0.5)) / (margin * w);
+    const dy = Math.min(y + 0.5, h - (y + 0.5)) / (margin * h);
+    const wx = dx >= 1 ? 0 : 1 - dx;
+    const wy = dy >= 1 ? 0 : 1 - dy;
+    const t = Math.min(1, wx + wy - wx * wy);
+    return [0, 1, 2, 3].map((k) => base[k] + (opp[k] - base[k]) * t);
+  });
+}
+
+function domain(uv, scale, tile, custom) {
+  const cells = tileCells(scale, tile && !custom);
+  return {
+    cells,
+    su: cells ? fract(uv[0]) * cells : uv[0] * scale,
+    sv: cells ? fract(uv[1]) * cells : uv[1] * scale,
+  };
+}
+
+function grungeNode(node, inputs, ctx) {
+  const p = node.params || {};
+  const tile = p.tile !== false;
+  const scale = num(p.scale || 4);
+  const detail = num(p.detail || 5);
+  const seed = num(p.seed || 1);
+  const fac = imageOf(ctx.width, ctx.height, (u, v, x, y) => {
+    const uv = uvOf(inputs, u, v, y * ctx.width + x);
+    const d = domain(uv, scale, tile, inputs.vector != null && inputs.scale != null);
+    const n = fbm(d.su, d.sv, seed, detail, d.cells);
+    const per2 = d.cells ? Math.max(1, Math.round(d.cells * 2)) : 0;
+    const n2 = fbm(d.su * 2 + 4, d.sv * 2, seed + 9, Math.max(1, detail - 1), per2);
+    const g = clamp(n * 0.65 + n2 * 0.55 - 0.1, 0, 1);
+    return [g, g, g, 1];
+  });
+  return { color: fac, fac };
+}
+
+function waterNode(node, inputs, ctx) {
+  const p = node.params || {};
+  const tile = p.tile !== false;
+  const scale = num(p.scale || 3);
+  const detail = num(p.detail || 4);
+  const ripples = num(p.ripples ?? 6);
+  const strength = num(p.strength ?? 0.35);
+  const seed = num(p.seed || 2);
+  const w = ctx.width, h = ctx.height;
+  const height = imageOf(w, h, (u, v, x, y) => {
+    const uv = uvOf(inputs, u, v, y * w + x);
+    const d = domain(uv, scale, tile, false);
+    const n1 = fbm(d.su, d.sv, seed, detail, d.cells);
+    const n2 = fbm(d.su + 3.1, d.sv + 1.7, seed + 17, Math.max(1, detail - 1), d.cells);
+    const waves = tile ? Math.max(0, Math.round(ripples)) : ripples;
+    const across = d.cells ? d.su / d.cells : uv[0];
+    const rip = 0.5 + 0.5 * Math.sin((across * waves + n1 * 2) * Math.PI * 2);
+    const hf = clamp(n1 * 0.55 + n2 * 0.25 + rip * 0.2, 0, 1);
+    return [hf, hf, hf, 1];
+  });
+  const normal = normalFrom(height, 2.2, true);
+  const gain = strength * 6;
+  const distort = imageOf(w, h, (_u, _v, x, y) => {
+    const dx = (sampleChannel(height, x + 1, y, true) - sampleChannel(height, x - 1, y, true)) * gain;
+    const dy = (sampleChannel(height, x, y + 1, true) - sampleChannel(height, x, y - 1, true)) * gain;
+    return [clamp(0.5 + dx, 0, 1), clamp(0.5 + dy, 0, 1), 0.5, 1];
+  });
+  const color = imageOf(w, h, (_u, _v, x, y) => {
+    const hf = sampleChannel(height, x, y, true);
+    const deep = [0.02, 0.12, 0.28];
+    const mid = [0.05, 0.45, 0.62];
+    const foam = [0.82, 0.92, 0.95];
+    const t = smooth(0.35, 0.72, hf);
+    const f = smooth(0.78, 0.95, hf);
+    return [
+      deep[0] + (mid[0] - deep[0]) * t + (foam[0] - (deep[0] + (mid[0] - deep[0]) * t)) * f,
+      deep[1] + (mid[1] - deep[1]) * t + (foam[1] - (deep[1] + (mid[1] - deep[1]) * t)) * f,
+      deep[2] + (mid[2] - deep[2]) * t + (foam[2] - (deep[2] + (mid[2] - deep[2]) * t)) * f,
+      1,
+    ];
+  });
+  return { color, height, normal, distort };
 }
 function smooth(e0, e1, x) {
   if (e1 <= e0) return x < e0 ? 0 : 1;

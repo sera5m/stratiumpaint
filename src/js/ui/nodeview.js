@@ -801,7 +801,7 @@ export class NodeView {
     const node = scope.nodes.find((n) => n.id === g.selected[0]);
     const kids = [
       h('h3', null, 'Node'),
-      h('p', { class: 'dim nodes-help' }, 'Shift+A add · drag a socket · M mute · H collapse · Ctrl+G group · Tab inside · G grab · Alt-drag cuts links · Ctrl+Shift-click views a node.'),
+      h('p', { class: 'dim nodes-help' }, 'Shift+A add · drag a socket · M mute · H collapse · Ctrl+G group · Tab inside · G grab · Alt-drag cuts links · Ctrl+Shift-click views a node. Repeat on a generator tiles it. Nodes → Water Distortion builds a water set.'),
     ];
     if (!node) {
       kids.push(h('p', { class: 'dim' }, 'Nothing selected.'));

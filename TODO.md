@@ -62,3 +62,6 @@ Add as needed:
 
 ## Context
 Polygon fill, path and symmetry are in. Projection and object isolation were already in.
+
+## Node materials
+- [x] Repeating textures. Noise, voronoi, wave, checker and brick tile. Tile, warp, normal-from-height, make seamless, levels, grunge, and water (colour, height, normal, RG distortion where 0.5 is still). Nodes → Water Distortion. Photo packs are not bundled.
