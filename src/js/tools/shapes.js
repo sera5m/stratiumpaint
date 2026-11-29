@@ -2,8 +2,9 @@
 // canvas the size of its bounds and shown as a *float* over its layer (Doc#setFloat), so it
 // previews in place (layers above, blend mode and opacity all apply) without touching the layer:
 // the preview canvas is that shape's own tile. It owns the pixels it drew. The layer is not
-// written, and nothing else shares that buffer, until the shape is set down. On release it is
-// rasterized once into the layer and only that rectangle goes to history.
+// written until the shape is set down (click off it, Enter, Escape once it is floating, another
+// tool, or a menu). Letting go of the mouse only parks it. Drag the inside to move it, a corner
+// to scale it, or the rotate icon. The angle in the options bar does the same turn.
 // Box shapes can be drawn turned (Rotate option, degrees about the shape's centre); it is a
 // vector rotation of the path, so edges stay crisp. To turn a shape that is already drawn,
 // select it and use Move Selected Pixels' rotate knob.
@@ -12,7 +13,8 @@ import { applyWrites, mirrorWrites } from '../core/symmetry.js';
 import { rectUnion, rectIntersect, rectGrow } from '../core/util.js';
 import { paintImage, rasterize, hardenAlpha, createCanvas } from '../doc/raster.js';
 import { layerRect, rgbaCss } from './common.js';
-import { rotatedBounds, shapePose } from '../core/xform.js';
+import { rotatedBounds, shapePose, toBoxFrame, fromBoxFrame, boxCorners } from '../core/xform.js';
+import { createMask } from '../core/mask.js';
 
 function roundRectPath(ctx, x, y, w, h, r) {
   ctx.moveTo(x + r, y);
@@ -138,6 +140,52 @@ function constrain(kind, x0, y0, x1, y1) {
   }
   const d = Math.max(Math.abs(dx), Math.abs(dy));
   return [x0 + (dx < 0 ? -d : d), y0 + (dy < 0 ? -d : d)];
+}
+
+/** What a press does to a floating shape: 'rotate', a corner, 'inside', or null (a miss).
+ *  The border is only the outline. Edges do not scale. */
+export function shapeGesture(e, box, angle = 0) {
+  if (!box || !(box.w > 0) || !(box.h > 0)) return null;
+  const z = e.zoom > 0 ? e.zoom : 1;
+  let x = e.x, y = e.y;
+  if (angle) [x, y] = toBoxFrame(e.x, e.y, box, angle);
+  const kx = box.x + box.w / 2, ky = box.y - 16 / z;
+  if (Math.hypot(x - kx, y - ky) <= 12 / z) return 'rotate';
+  const reach = 5.5 / z;
+  const corners = [
+    ['nw', box.x, box.y], ['ne', box.x + box.w, box.y],
+    ['se', box.x + box.w, box.y + box.h], ['sw', box.x, box.y + box.h],
+  ];
+  for (const [id, cx, cy] of corners) if (Math.hypot(x - cx, y - cy) <= reach) return id;
+  if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) return 'inside';
+  return null;
+}
+
+/** Alpha of a placed shape, so a later move lifts only the pixels it painted. Null for a stamp. */
+export function shapeCoverage(meta, width, height) {
+  if (meta?.stamp || typeof document === 'undefined' || !(width > 0) || !(height > 0)) return null;
+  const x0 = +meta.x0 || 0, y0 = +meta.y0 || 0, x1 = +meta.x1 || 0, y1 = +meta.y1 || 0;
+  const turn = ((+meta.angle || 0) * Math.PI) / 180;
+  const gcx = (x0 + x1) / 2, gcy = (y0 + y1) / 2;
+  const img = rasterize(width, height, (ctx) => {
+    const pose = shapePose(gcx, gcy, turn, !!meta.invert);
+    ctx.transform(pose[0], pose[1], pose[2], pose[3], pose[4], pose[5]);
+    tracePath(ctx, meta.shape, x0, y0, x1, y1, meta.radius || 0, meta.sides || 5);
+    ctx.lineWidth = Math.max(1, +meta.size || 1);
+    ctx.lineJoin = meta.shape === 'rect' ? 'miter' : 'round';
+    ctx.lineCap = 'round';
+    if (meta.style === 'outline') ctx.stroke();
+    else if (meta.style === 'fill') ctx.fill();
+    else { ctx.fill(); ctx.stroke(); }
+  });
+  const mask = createMask(width, height);
+  let any = false;
+  for (let i = 0; i < mask.data.length; i++) {
+    const a = img.data[i * 4 + 3];
+    mask.data[i] = a;
+    if (a) any = true;
+  }
+  return any ? mask : null;
 }
 
 /** Counters for tests and benchmarks: pixels copied out of the layer, layer writes. */
@@ -286,8 +334,7 @@ function makeShape({ id, name, kind, key }) {
           ctx.beginPath(); ctx.rect(c.x, c.y, c.w, c.h); ctx.clip();
         }
         ctx.translate(-(piece.dx || 0), -(piece.dy || 0));
-        // Turn in the shape's own coordinates, then mirror. The mirror must not
-        // come first or the angle runs backwards and the shape lands on the wrong side.
+        // Turn about the centre. Invert is a point swap through that centre, and the angle is negated.
         const pose = shapePose(gcx, gcy, turn, invert);
         ctx.transform(pose[0], pose[1], pose[2], pose[3], pose[4], pose[5]);
         tracePath(ctx, kind, g.x0, g.y0, g.x1, g.y1, o.radius, o.sides || 5);
@@ -357,6 +404,57 @@ function makeShape({ id, name, kind, key }) {
   /** Reused canvas for projectionImage (the 3D view's decal preview reads it every frame). */
   let projCanvas = null;
 
+  const liveBox = (s) => {
+    const x = Math.min(s.x0, s.x1), y = Math.min(s.y0, s.y1);
+    return { x, y, w: Math.max(1, Math.abs(s.x1 - s.x0)), h: Math.max(1, Math.abs(s.y1 - s.y0)) };
+  };
+  const turnOf = (ed) => ((+ed.opts.shapeAngle || 0) * Math.PI) / 180;
+
+  const land = (ed) => {
+    const s = S;
+    S = null;
+    if (!s?.moved && s?.phase !== 'edit') { if (s) cancelShape(ed, s); return; }
+    const p = plan(ed, s);
+    commitShape(ed, s, p.region, p.drawShape, p.aa, p.opacity, name);
+    ed.requestOverlay?.();
+  };
+  const drop = (ed) => {
+    const s = S;
+    S = null;
+    if (s) cancelShape(ed, s);
+    ed?.requestOverlay?.();
+  };
+
+  const applyEdit = (e, ed) => {
+    const d = S.drag;
+    if (!d) return;
+    if (d.kind === 'inside' || d.kind === 'move') {
+      const dx = e.x - d.x, dy = e.y - d.y;
+      S.x0 = d.x0 + dx; S.y0 = d.y0 + dy; S.x1 = d.x1 + dx; S.y1 = d.y1 + dy;
+    } else if (d.kind === 'rotate') {
+      const a = Math.atan2(e.y - d.cy, e.x - d.cx);
+      let deg = d.deg + (a - d.p0) * 180 / Math.PI;
+      if (e.shift) deg = Math.round(deg / 15) * 15;
+      ed.setOpt('shapeAngle', Math.round(deg));
+    } else {
+      const [lx, ly] = d.angle ? toBoxFrame(e.x, e.y, d.box, d.angle) : [e.x, e.y];
+      let x0 = d.box.x, y0 = d.box.y, x1 = d.box.x + d.box.w, y1 = d.box.y + d.box.h;
+      if (d.kind.includes('w')) x0 = lx;
+      if (d.kind.includes('e')) x1 = lx;
+      if (d.kind.includes('n')) y0 = ly;
+      if (d.kind.includes('s')) y1 = ly;
+      let nb = { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.max(1, Math.abs(x1 - x0)), h: Math.max(1, Math.abs(y1 - y0)) };
+      if (d.angle) {
+        const [cx, cy] = fromBoxFrame(nb.x + nb.w / 2, nb.y + nb.h / 2, d.box, d.angle);
+        nb = { x: cx - nb.w / 2, y: cy - nb.h / 2, w: nb.w, h: nb.h };
+      }
+      S.x0 = nb.x; S.y0 = nb.y; S.x1 = nb.x + nb.w; S.y1 = nb.y + nb.h;
+    }
+    S.moved = true;
+    draw(ed, S);
+    ed.requestOverlay?.();
+  };
+
   return {
     id, name, key, group: 'shape', cursor: 'crosshair',
     options: kind === 'line' ? ['size', 'opacity', 'aa', ...SHAPE3D]
@@ -385,12 +483,53 @@ function makeShape({ id, name, kind, key }) {
       return { ...region, canvas: c, opacity: p.opacity, aa: p.aa };
     },
 
-    overlay(ctx, ed) {
+    overlay(ctx, ed, v) {
       if (!S) return;
+      v = v || ed.view;
+      if (!v?.toScreen) return;
+      if (S.phase === 'edit' && !S.stamps) {
+        const box = liveBox(S);
+        const angle = turnOf(ed);
+        const z = v.zoom || 1;
+        const poly = boxCorners(box, angle).map(([x, y]) => v.toScreen(x, y));
+        ctx.save();
+        ctx.strokeStyle = 'rgba(70, 130, 220, .95)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        poly.forEach((p, i) => (i ? ctx.lineTo(p.x + 0.5, p.y + 0.5) : ctx.moveTo(p.x + 0.5, p.y + 0.5)));
+        ctx.closePath();
+        ctx.stroke();
+        const [ix, iy] = fromBoxFrame(box.x + box.w / 2, box.y - 16 / z, box, angle);
+        const icon = v.toScreen(ix, iy);
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = '#2a5ccc';
+        ctx.beginPath();
+        ctx.arc(icon.x, icon.y, 6, 0.4, Math.PI * 2 - 0.3);
+        ctx.stroke();
+        ctx.fillStyle = '#2a5ccc';
+        ctx.beginPath();
+        ctx.moveTo(icon.x + 5, icon.y - 2);
+        ctx.lineTo(icon.x + 7, icon.y + 2);
+        ctx.lineTo(icon.x + 2, icon.y + 3);
+        ctx.fill();
+        for (const [id, x, y] of [['nw', box.x, box.y], ['ne', box.x + box.w, box.y], ['se', box.x + box.w, box.y + box.h], ['sw', box.x, box.y + box.h]]) {
+          const [wx, wy] = fromBoxFrame(x, y, box, angle);
+          const p = v.toScreen(wx, wy);
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(angle);
+          ctx.fillStyle = '#fff';
+          ctx.strokeStyle = '#2a5ccc';
+          ctx.fillRect(-4, -4, 8, 8);
+          ctx.strokeRect(-4.5, -4.5, 9, 9);
+          ctx.restore();
+          void id;
+        }
+        ctx.restore();
+        return;
+      }
       const b = plan(ed, S).region;
       if (!b) return;
-      const v = ed.view;
-      if (!v?.toScreen) return;
       const a = v.toScreen(b.x, b.y);
       const z = v.zoom || 1;
       ctx.save();
@@ -401,17 +540,45 @@ function makeShape({ id, name, kind, key }) {
       ctx.restore();
     },
 
+    cursorAt(e, ed) {
+      if (S?.phase !== 'edit' || S.stamps) return 'crosshair';
+      const hit = shapeGesture(e, liveBox(S), turnOf(ed));
+      if (hit === 'rotate') return 'grab';
+      if (hit === 'nw' || hit === 'se') return 'nwse-resize';
+      if (hit === 'ne' || hit === 'sw') return 'nesw-resize';
+      if (hit === 'inside') return 'move';
+      return 'crosshair';
+    },
+
     down(e, ed) {
+      if (S?.phase === 'edit' && !S.stamps) {
+        const hit = shapeGesture(e, liveBox(S), turnOf(ed));
+        if (e.button === 2 || !hit) {
+          land(ed);
+          if (e.button !== 0 || e.face != null) return;
+        } else {
+          const box = liveBox(S);
+          S.drag = {
+            kind: hit, x: e.x, y: e.y, x0: S.x0, y0: S.y0, x1: S.x1, y1: S.y1,
+            box, angle: turnOf(ed), deg: +ed.opts.shapeAngle || 0,
+            cx: box.x + box.w / 2, cy: box.y + box.h / 2,
+            p0: Math.atan2(e.y - (box.y + box.h / 2), e.x - (box.x + box.w / 2)),
+          };
+          return;
+        }
+      }
       const layer = ed.editableLayer();
       if (!layer) return;
       S = {
         layer, x0: e.x, y0: e.y, x1: e.x, y1: e.y, shift: e.shift,
         swap: e.button === 2, moved: false, wrap: e.wrap || null, float: null, canvas: null,
+        model: e.face != null, phase: 'draw', drag: null,
         stamps: ed.opts.stampAlong && kind !== 'line' ? [{ x: e.x, y: e.y }] : null,
       };
     },
     move(e, ed) {
       if (!S) return;
+      if (S.phase === 'edit' && S.drag && !S.stamps) { applyEdit(e, ed); return; }
       if (S.stamps) {
         const last = S.stamps[S.stamps.length - 1];
         const step = Math.max(4, (+ed.opts.size || 1) * 1.25);
@@ -429,21 +596,25 @@ function makeShape({ id, name, kind, key }) {
     // Redraw immediately if the colour changes mid-drag, so you don't have to nudge the mouse to
     // see it. Only once a real drag is underway — draw() marks the stroke as "something to commit
     // or revert", so calling it before any move() would happen is not safe.
-    colorsChanged(ed) { if (S?.moved) draw(ed, S); },
+    colorsChanged(ed) { if (S?.moved || S?.phase === 'edit') draw(ed, S); },
+    optionChanged(ed, key) {
+      if (!S || (!S.moved && S.phase !== 'edit')) return;
+      if (['shapeAngle', 'shapeInvert', 'size', 'shape', 'radius', 'sides', 'opacity', 'aa'].includes(key)) draw(ed, S);
+    },
     up(e, ed) {
       if (!S) return;
-      const s = S;
-      S = null;
-      if (!s.moved) { cancelShape(ed, s); return; }
-      const p = plan(ed, s);
-      commitShape(ed, s, p.region, p.drawShape, p.aa, p.opacity, name);
+      if (S.phase === 'edit') { S.drag = null; ed.requestOverlay?.(); return; }
+      if (!S.moved) { drop(ed); return; }
+      // A stamp trail, or a stroke that came from the model, still lands on release.
+      if (S.stamps || S.model || S.wrap) { land(ed); return; }
+      S.phase = 'edit';
+      S.drag = null;
+      ed.requestOverlay?.();
     },
-    cancel(ed) {
-      if (!S) return;
-      const s = S;
-      S = null;
-      cancelShape(ed, s);
-    },
+    /** Enter, another tool, or a menu. A floating shape is set down; a bare click is dropped. */
+    deactivate(ed) { if (S) land(ed); },
+    /** Escape. Still dragging: drop it. Already floating: set it down. */
+    cancel(ed) { if (S?.phase === 'edit') land(ed); else if (S) drop(ed); },
   };
 }
 

@@ -5,6 +5,7 @@ import { Editor } from '../src/js/ui/editor.js';
 import { Doc } from '../src/js/doc/document.js';
 import { rectMask } from '../src/js/core/mask.js';
 import { hasIcon } from '../src/js/ui/icons.js';
+import { shapeGesture } from '../src/js/tools/shapes.js';
 
 const px = (layer, x, y) => [...layer.img.data.slice((y * layer.width + x) * 4, (y * layer.width + x) * 4 + 4)];
 const alphaAt = (layer, x, y) => px(layer, x, y)[3];
@@ -34,6 +35,16 @@ test('shape tools have toolbox icons', () => {
   for (const id of ['rect', 'roundrect', 'capsule', 'heart', 'cross', 'roundtri', 'ellipse', 'triangle']) {
     assert.equal(hasIcon(id), true, id);
   }
+});
+
+test('a floating shape: inside moves, only corners scale, the icon turns', () => {
+  const box = { x: 4, y: 4, w: 16, h: 12 };
+  const at = (x, y) => shapeGesture({ x, y, zoom: 1 }, box, 0);
+  assert.equal(at(12, 10), 'inside');
+  assert.equal(at(4, 4), 'nw');
+  assert.equal(at(12, 4), 'inside', 'an edge is the outline, not a handle');
+  assert.equal(at(12, 4 - 16), 'rotate');
+  assert.equal(at(40, 40), null);
 });
 
 // ---------------------------------------------------------------- editor

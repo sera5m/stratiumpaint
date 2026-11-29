@@ -2,6 +2,7 @@
 import { GRADIENT_TYPES, GRADIENT_MODES, PATTERN_TYPES } from '../core/fill.js';
 import { maskBounds, rectMask } from '../core/mask.js';
 import { shapeFootprint } from '../core/xform.js';
+import { shapeCoverage } from '../tools/shapes.js';
 import { rgbToHex } from '../core/color.js';
 import { debounce, clear, h, raf } from './dom.js';
 import { icon } from './icons.js';
@@ -117,7 +118,7 @@ const OPTIONS = {
   projAngle: { type: 'range', label: 'Max angle', min: 10, max: 90, unit: '°', when: (o) => o.shape3d === 'projection' },
   sides: { type: 'range', label: 'Sides', min: 3, max: 16, unit: '' },
   shapeAngle: { type: 'range', label: 'Rotate', min: -180, max: 180, unit: '°' },
-  shapeInvert: { type: 'toggle', label: 'Invert', title: 'Flip the shape upside down about its centre' },
+  shapeInvert: { type: 'toggle', label: 'Invert', title: 'Swap every point with the one opposite it through the centre. The angle runs the other way.' },
   stampAlong: { type: 'toggle', label: 'Stamp along', title: 'Repeat the shape along the drag, one history step' },
   gradient: { type: 'select', label: 'Type', items: GRADIENT_TYPES },
   gradientMode: { type: 'select', label: 'Blend', items: GRADIENT_MODES },
@@ -301,7 +302,7 @@ export function buildOptionsBar(root, ed) {
     if (ed.tool.metrics && ed.tool.setSize) appendMoveSize(root, ed, syncs);
     root.append(h('span', { class: 'opt-spacer' }));
     if (ed.tool.id === 'clone') root.append(h('span', { class: 'opt-hint' }, 'Ctrl+click to set the source'));
-    if (ed.tool.id === 'text') root.append(h('span', { class: 'opt-hint' }, 'Ctrl+Enter to commit'));
+    if (ed.tool.id === 'text') root.append(h('span', { class: 'opt-hint' }, 'Enter sets it down. Shift+Enter is a new line.'));
     if (ed.tool.id === 'path') root.append(h('span', { class: 'opt-hint' }, 'Enter paints · right-click undoes a point · Esc clears'));
   };
 
@@ -413,11 +414,15 @@ function shapeGeom(meta) {
 function floatShape(ed, meta) {
   const doc = ed.doc;
   if (!doc) return;
-  const b = shapeFootprint(meta);
-  doc.setSelection(rectMask(doc.width, doc.height, b.x, b.y, b.x + b.w, b.y + b.h), 'Select');
+  const mask = shapeCoverage(meta, doc.width, doc.height);
+  if (mask) doc.setSelection(mask, 'Select');
+  else {
+    const b = shapeFootprint(meta);
+    doc.setSelection(rectMask(doc.width, doc.height, b.x, b.y, b.x + b.w, b.y + b.h), 'Select');
+  }
   ed.setTool('move-pixels');
   ed.requestOverlay?.();
-  ed.toast('Bounding box ready — drag to move, corners to scale.');
+  ed.toast('Shape selected. Drag inside to move it — only the pixels it painted come along.');
 }
 
 async function editShape(ed, meta) {
@@ -648,8 +653,8 @@ export function buildStatusbar(root, ed, view) {
     'ellipse-select': 'Drag to select. Ctrl adds, Alt subtracts, Shift makes a circle.',
     lasso: 'Drag to draw a free-form selection.',
     wand: 'Click to select similar colours.',
-    'move-pixels': 'Drag inside to move. Drag an edge or corner to scale, or set Width and Height. Shift keeps proportions. Scroll scales from the centre. Enter or right-click sets it down; Esc cancels.',
-    'move-selection': 'Drag inside to move the outline. Drag an edge or corner to scale it, or set Width and Height. Enter or right-click sets it down; Esc cancels.',
+    'move-pixels': 'Drag inside to move. Corners scale. The border is only the outline. The rotate icon turns it, and so does Angle. Enter, click off, or a menu sets it down. Esc puts it back.',
+    'move-selection': 'Drag inside to move the outline. Corners scale it. The rotate icon turns it. Enter or right-click sets it down. Esc puts it back.',
     'poly-fill': 'Click a face on the model to fill that polygon. Shift, or Fill: Object, fills the whole object. Symmetry paints the other side.',
     path: 'Click to drop points on the canvas or the model. Enter strokes them with the brush. Right-click removes the last point. Esc clears.',
     zoom: 'Click to zoom in, right-click to zoom out, drag a box to zoom to it.',
@@ -662,10 +667,10 @@ export function buildStatusbar(root, ed, view) {
     clone: 'Ctrl+click to choose a source, then drag to paint from it.',
     picker: 'Click to pick a colour. Right-click sets the secondary colour.',
     line: 'Drag a line, then drag the handles to bend it into a curve. Enter or right-click sets it down. Shift snaps the first drag to 15°.',
-    rect: 'Drag to draw a rectangle. Shift makes a square.',
-    roundrect: 'Drag to draw a rounded rectangle.',
-    ellipse: 'Drag to draw an ellipse. Shift makes a circle.',
-    text: 'Click where the text should start, type, then Ctrl+Enter.',
+    rect: 'Drag a box. It stays floating: inside moves, a corner scales, the rotate icon turns it. Click off, Enter, Escape, another tool, or a menu sets it down.',
+    roundrect: 'Drag a rounded box. It stays floating until you click off, press Enter or Escape, or leave the tool.',
+    ellipse: 'Drag an ellipse. It stays floating: inside moves, a corner scales, the rotate icon turns it. Click off, Enter, Escape, another tool, or a menu sets it down. Shift makes a circle.',
+    text: 'Click to start. Drag the bar to move, a corner to resize, the icon to turn. Enter, click off, Escape, or another tool sets it down.',
   };
 
   // Bounds per selection mask, computed once (a full mask scan) instead of on every overlay event.

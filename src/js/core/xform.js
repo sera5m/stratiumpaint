@@ -65,22 +65,22 @@ export function rotatedBounds(box, angle = 0) {
 
 /**
  * Canvas matrix for a shape drawn in its own box, then posed.
- * The point is turned about (cx, cy) first. Invert mirrors Y after that turn,
- * so a positive angle stays the same direction and only the finished pose flips.
- * Doing the mirror first would run the turn in a flipped axis and place the
- * shape on the wrong side of the centre.
+ * The point turns about (cx, cy) first. Invert then sends every point to the
+ * one opposite it through that centre, and the angle is negated so the turn
+ * runs the other way on the inverted plane.
  * [a, b, c, d, e, f] is canvas order: x' = a·x + c·y + e, y' = b·x + d·y + f.
  */
 export function shapePose(cx, cy, turn = 0, invert = false) {
-  const cos = Math.cos(turn), sin = Math.sin(turn);
-  const fy = invert ? -1 : 1;
-  const a = cos, b = fy * sin, c = -sin, d = fy * cos;
+  const t = invert ? -turn : turn;
+  const cos = Math.cos(t), sin = Math.sin(t);
+  const s = invert ? -1 : 1;
+  const a = s * cos, b = s * sin, c = -s * sin, d = s * cos;
   return [a, b, c, d, cx - a * cx - c * cy, cy - b * cx - d * cy];
 }
 
 /**
  * Pixels a placed shape occupies: its box, the stroke pad, then the turn.
- * Invert is a mirror about the centre and does not change this rectangle.
+ * Invert swaps every point through the centre and does not change this rectangle.
  */
 export function shapeFootprint(meta) {
   const x0 = Math.min(+meta.x0 || 0, +meta.x1 || 0);

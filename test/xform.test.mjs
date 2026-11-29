@@ -42,18 +42,19 @@ test('corners, bounds and box frames agree', () => {
   close(wx, 9); close(wy, 2);
 });
 
-test('shape pose: invert mirrors a finished turn instead of reversing it', () => {
+test('shape pose: invert swaps through the centre and the angle runs the other way', () => {
   // A point down-right of the centre. +90° (clockwise on the canvas) sends it left and down.
   const turned = apply(shapePose(50, 50, Math.PI / 2, false), 60, 60);
   close(turned[0], 40); close(turned[1], 60);
-  // Mirror after the turn keeps that X and flips Y through the centre. Mirror-then-turn would
-  // put the point on the other side (x = 60).
-  const flipped = apply(shapePose(50, 50, Math.PI / 2, true), 60, 60);
-  close(flipped[0], 40); close(flipped[1], 40);
-  const plain = apply(shapePose(50, 50, 0, false), 60, 60);
-  close(plain[0], 60); close(plain[1], 60);
-  const up = apply(shapePose(50, 50, 0, true), 60, 40);
-  close(up[0], 60); close(up[1], 60);
+  // No turn: invert sends the point to the one opposite it through the centre.
+  const swapped = apply(shapePose(50, 50, 0, true), 60, 40);
+  close(swapped[0], 40); close(swapped[1], 60);
+  // Invert plus a negated angle is rotate(π − θ), not the same turn and not a Y flip.
+  const plain = apply(shapePose(50, 50, Math.PI / 6, false), 70, 40);
+  const inv = apply(shapePose(50, 50, Math.PI / 6, true), 70, 40);
+  const half = apply(shapePose(50, 50, Math.PI - Math.PI / 6, false), 70, 40);
+  assert.ok(Math.hypot(plain[0] - inv[0], plain[1] - inv[1]) > 1, 'a turned invert is not the plain turn');
+  close(inv[0], half[0]); close(inv[1], half[1]);
 });
 
 test('shape footprint follows the turn, and invert does not move the box', () => {

@@ -29,7 +29,7 @@ export const DEFAULT_OPTS = {
   gpuFilters: false, // phase 4: adjustments/effects try the GPU path
   sides: 5,
   shapeAngle: 0, // shapes: drawn turned by this many degrees about their centre
-  shapeInvert: false, // shapes: flip vertically about the centre so they point the other way
+  shapeInvert: false, // shapes: each point swaps with the one opposite the centre; the angle runs the other way
   gradient: 'linear',
   gradientMode: 'color',
   falloff: 'linear',
@@ -123,6 +123,7 @@ export class Editor extends Emitter {
     }
     if ((key === 'gpuFilters' || key === 'gpuPaint') && this.doc) this.doc[key] = !!value;
     this.emit('opts', key);
+    this.tool?.optionChanged?.(this, key);
     this.requestOverlay();
   }
 

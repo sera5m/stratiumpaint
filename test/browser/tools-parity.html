@@ -62,6 +62,7 @@ for (const opts of [{ shape: 'outline' }, { shape: 'both', selection: true }, { 
   const readsDuringDrag = window.__c.get - g0 - W * H;
   const touched = layer.version - v0;
   ed.pointer('up', ev(130, 95));
+  ed.commitTool(); // mouse-up parks the shape; Enter / leaving it is what stamps it
   const after = doc.composite().getContext('2d').getImageData(0, 0, W, H).data;
   const label = JSON.stringify(opts);
   // Reference: same geometry through the old one-shot path.

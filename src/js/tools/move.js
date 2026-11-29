@@ -7,10 +7,11 @@
 // goes through Editor#commitPending), or a right-click on the canvas the way the text tool works.
 // Escape (tool.cancel) reverts it to exactly how things were before you picked it up.
 //
-// Both tools move, scale and rotate. The border of the box (corners and the whole of each edge)
-// resizes it (Shift keeps the proportions); the round knob above the top edge turns it about its
-// centre (Shift snaps to 15°). Width, height and angle in the options bar do the same. The scroll
-// wheel scales from the centre while a selection is active.
+// Both tools move, scale and rotate. Only the corners scale (Shift keeps the proportions);
+// the border is the outline, not a handle, and the inside of the box moves it. The rotate
+// icon above the top edge turns it about its centre (Shift snaps to 15°). Width, height and
+// angle in the options bar do the same. The scroll wheel scales from the centre while a
+// selection is active.
 //
 // Performance model: lifting is the only pixel work before set-down. It cuts the hole in the layer
 // once and hands the lifted pixels to the document as a *float* (Doc#setFloat), which turns them
@@ -53,7 +54,7 @@ function handlePoints(box) {
   ];
 }
 
-/** Which handle is under the pointer, or null. The whole border scales, not only the knobs.
+/** Which corner is under the pointer, or null. Edges are not handles: the inside moves.
  *  Needs the view's zoom (tests that only pass doc coords keep moving). */
 function hitHandle(e, box) {
   const zoom = e?.zoom;
@@ -66,17 +67,12 @@ function hitHandle(e, box) {
   const pad = Math.min(12, Math.max(4, Math.min(sw, sh) * 0.22));
   if (px < x0 - pad || px > x1 + pad || py < y0 - pad || py > y1 + pad) return null;
   const dl = Math.abs(px - x0), dr = Math.abs(px - x1), dt = Math.abs(py - y0), db = Math.abs(py - y1);
-  const onL = dl <= pad, onR = dr <= pad, onT = dt <= pad, onB = db <= pad;
-  if (!(onL || onR || onT || onB)) return null;
   const c = Math.max(pad, Math.min(22, Math.min(sw, sh) * 0.35));
   if (dl <= c && dt <= c) return 'nw';
   if (dr <= c && dt <= c) return 'ne';
   if (dl <= c && db <= c) return 'sw';
   if (dr <= c && db <= c) return 'se';
-  if (onT) return 'n';
-  if (onB) return 's';
-  if (onL) return 'w';
-  return 'e';
+  return null;
 }
 
 /** True if pointer is inside the box (not just the border). */
@@ -187,7 +183,8 @@ function drawHandles(ctx, box, v, angle = 0) {
   poly.forEach(([x, y], i) => (i ? ctx.lineTo(x + 0.5, y + 0.5) : ctx.moveTo(x + 0.5, y + 0.5)));
   ctx.closePath();
   ctx.stroke();
-  // Rotate knob: above the middle of the top edge, along the box's own "up".
+  // Rotate icon: above the middle of the top edge, along the box's own "up".
+  // Kept off the box so a thin selection can still be grabbed. The arc is the icon.
   const cos = Math.cos(angle), sin = Math.sin(angle);
   const [tx, ty] = fromBoxFrame(box.x + box.w / 2, box.y, box, angle);
   const sx = v.ox + tx * z, sy = v.oy + ty * z;
@@ -195,8 +192,17 @@ function drawHandles(ctx, box, v, angle = 0) {
   ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(kx, ky); ctx.stroke();
   ctx.fillStyle = '#fff';
   ctx.strokeStyle = '#2a5ccc';
-  ctx.beginPath(); ctx.arc(kx, ky, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  for (const [, px, py] of handlePoints(box)) {
+  ctx.beginPath();
+  ctx.arc(kx, ky, 6, 0.4, Math.PI * 2 - 0.3);
+  ctx.stroke();
+  ctx.fillStyle = '#2a5ccc';
+  ctx.beginPath();
+  ctx.moveTo(kx + 5, ky - 2);
+  ctx.lineTo(kx + 7, ky + 2);
+  ctx.lineTo(kx + 2, ky + 3);
+  ctx.fill();
+  for (const [id, px, py] of handlePoints(box)) {
+    if (id.length < 2) continue; // edges are not handles
     const [hx0, hy0] = fromBoxFrame(px, py, box, angle);
     const hx = v.ox + hx0 * z, hy = v.oy + hy0 * z;
     ctx.save();

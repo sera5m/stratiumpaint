@@ -179,7 +179,15 @@ h3 { margin: 0; padding: 8px 10px 6px; font-size: 11px; font-weight: 600; letter
 #empty-state[hidden] { display: none; }
 #empty-state h1 { margin: 0 0 8px; font-size: 34px; font-weight: 700; letter-spacing: .02em; color: var(--dim); }
 #empty-state p { margin: 2px 0; }
-.text-editor { position: absolute; z-index: 6; margin: 0; padding: 0; border: 1px dashed var(--accent); background: rgba(128, 128, 128, .12); outline: none; resize: none; overflow: hidden; white-space: pre; min-width: 2ch; field-sizing: content; }
+.text-editor { position: relative; z-index: 1; margin: 0; padding: 0; border: 1px dashed var(--accent); background: rgba(128, 128, 128, .12); outline: none; resize: none; overflow: hidden; white-space: pre; min-width: 2ch; field-sizing: content; }
+.text-float { position: absolute; z-index: 6; transform-origin: center center; }
+.text-grip { position: absolute; left: 8px; right: 8px; top: -14px; height: 12px; border-radius: 3px; background: var(--accent); cursor: move; opacity: .85; }
+.text-rot { position: absolute; left: 50%; top: -32px; width: 16px; height: 16px; margin-left: -8px; padding: 0; border-radius: 50%; border: 1px solid #2a5ccc; background: #fff; color: #2a5ccc; font-size: 11px; line-height: 14px; cursor: grab; }
+.text-corner { position: absolute; width: 8px; height: 8px; background: #fff; border: 1px solid #2a5ccc; z-index: 2; }
+.text-corner.nw { left: -4px; top: -4px; cursor: nwse-resize; }
+.text-corner.ne { right: -4px; top: -4px; cursor: nesw-resize; }
+.text-corner.se { right: -4px; bottom: -4px; cursor: nwse-resize; }
+.text-corner.sw { left: -4px; bottom: -4px; cursor: nesw-resize; }
 
 /* ------------------------------------------------------------ side panels */
 #side { display: flex; flex-direction: column; min-height: 0; background: var(--bg-1); border-left: 1px solid var(--line); }
