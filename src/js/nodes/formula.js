@@ -3,12 +3,27 @@
 
 const FUN1 = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sqrt', 'abs', 'log', 'exp', 'floor', 'ceil', 'sign', 'fract']);
 const FUN2 = new Set(['atan2', 'min', 'max', 'pow', 'mod', 'hypot']);
-const NAMES = new Set(['u', 'v', 'x', 'y', 'r', 'g', 'b', 'a', 'A', 'B', 'C', 't', 'W', 'H', 'pi', 'e', 'tau']);
+const NAMES = new Set(['u', 'v', 'x', 'y', 'z', 'r', 'g', 'b', 'a', 'A', 'B', 'C', 't', 'W', 'H', 'pi', 'e', 'tau']);
 
 const ALIAS = { ln: 'log', frac: 'frac', cdot: '*', times: '*', div: '/', pi: 'pi', tau: 'tau', left: 'left', right: 'right' };
 
-export function parseFormula(input) {
+/** Names typed on a formula node become extra value inputs. Reserved words stay the built-in ones. */
+export function formulaVarNames(text) {
+  const seen = new Set(NAMES);
+  seen.add('a'); seen.add('b'); seen.add('c');
+  const out = [];
+  for (const raw of String(text || '').split(/[^A-Za-z0-9]+/)) {
+    if (!/^[A-Za-z][A-Za-z0-9]*$/.test(raw) || seen.has(raw)) continue;
+    seen.add(raw);
+    out.push(raw);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+export function parseFormula(input, extraNames) {
   const s = String(input ?? '0').trim().replace(/^\$+|\$+$/g, '');
+  const allowed = extraNames?.length ? new Set([...NAMES, ...extraNames]) : NAMES;
   let i = 0;
   const err = (m) => { throw new Error(`${m} in “${s || '0'}”`); };
   const skip = () => { while (s[i] === ' ' || s[i] === '\n' || s[i] === '\t') i++; };
@@ -123,7 +138,107 @@ export function parseFormula(input) {
           return { t: 'call', op, args: [parseAtom()] };
         }
       }
-      if (!NAMES.has(name)) err(`Unknown name ${name}`);
+      if (!allowed.has(name)) err(`Unknown name ${name}`);
+      return { t: 'name', v: name };
+    }
+    err(`Unexpected “${s[i]}”`);
+    return { t: 'num', v: 0 };
+  }
+
+  const ast = parseExpr();
+  skip();
+  if (i < s.length) err(`Unexpected “${s.slice(i, i + 12)}”`);
+  return ast;
+}
+
+/** PEMDAS, no backslashes. `2 + 3 * 4` is 14. A `\\` means the line is LaTeX. */
+export function parsePlain(input, extraNames) {
+  const s = String(input ?? '0').trim();
+  if (s.includes('\\')) throw new Error('That is LaTeX. Switch Style to LaTeX, or write (u + v) / 2.');
+  const allowed = extraNames?.length ? new Set([...NAMES, ...extraNames]) : NAMES;
+  let i = 0;
+  const err = (m) => { throw new Error(`${m} in “${s || '0'}”`); };
+  const skip = () => { while (s[i] === ' ' || s[i] === '\n' || s[i] === '\t') i++; };
+
+  function parseExpr() { return parseAdd(); }
+  function parseAdd() {
+    let n = parseMul();
+    for (;;) {
+      skip();
+      if (s[i] === '+') { i++; n = { t: 'op', op: '+', a: n, b: parseMul() }; }
+      else if (s[i] === '-') { i++; n = { t: 'op', op: '-', a: n, b: parseMul() }; }
+      else break;
+    }
+    return n;
+  }
+  function parseMul() {
+    let n = parseUnary();
+    for (;;) {
+      skip();
+      if (s[i] === '*' && s[i + 1] !== '*') { i++; n = { t: 'op', op: '*', a: n, b: parseUnary() }; continue; }
+      if (s[i] === '/') { i++; n = { t: 'op', op: '/', a: n, b: parseUnary() }; continue; }
+      if (s[i] && /[0-9.(A-Za-z]/.test(s[i])) { n = { t: 'op', op: '*', a: n, b: parseUnary() }; continue; }
+      break;
+    }
+    return n;
+  }
+  function parseUnary() {
+    skip();
+    if (s[i] === '+') { i++; return parseUnary(); }
+    if (s[i] === '-') { i++; return { t: 'op', op: '-', a: { t: 'num', v: 0 }, b: parseUnary() }; }
+    return parsePow();
+  }
+  function parsePow() {
+    const n = parseAtom();
+    skip();
+    if (s[i] === '^') { i++; return { t: 'pow', a: n, b: parseUnary() }; }
+    if (s[i] === '*' && s[i + 1] === '*') { i += 2; return { t: 'pow', a: n, b: parseUnary() }; }
+    return n;
+  }
+  function parseAtom() {
+    skip();
+    if (!s[i]) err('Formula ended early');
+    if (s[i] === '(') {
+      i++;
+      const n = parseExpr();
+      skip();
+      if (s[i] !== ')') err('Missing )');
+      i++;
+      return n;
+    }
+    if (/[0-9.]/.test(s[i])) {
+      let num = '';
+      while (/[0-9.]/.test(s[i] || '')) num += s[i++];
+      const v = Number(num);
+      if (!Number.isFinite(v)) err(`Bad number ${num}`);
+      return { t: 'num', v };
+    }
+    if (/[A-Za-z]/.test(s[i])) {
+      let name = '';
+      while (/[A-Za-z0-9]/.test(s[i] || '')) name += s[i++];
+      const op = name === 'ln' ? 'log' : name;
+      skip();
+      if ((FUN1.has(op) || FUN2.has(op)) && s[i] === '(') {
+        i++;
+        const args = [];
+        skip();
+        if (s[i] !== ')') {
+          args.push(parseExpr());
+          for (;;) {
+            skip();
+            if (s[i] !== ',') break;
+            i++;
+            args.push(parseExpr());
+          }
+        }
+        skip();
+        if (s[i] !== ')') err('Missing )');
+        i++;
+        const need = FUN2.has(op) ? 2 : 1;
+        if (args.length !== need) err(`${op} wants ${need} value${need > 1 ? 's' : ''}`);
+        return { t: 'call', op, args };
+      }
+      if (!allowed.has(name)) err(`Unknown name ${name}`);
       return { t: 'name', v: name };
     }
     err(`Unexpected “${s[i]}”`);
@@ -172,9 +287,11 @@ function walk(ast, env) {
   return 0;
 }
 
-/** Compile once. `env` carries the pixel and the Math helpers. */
-export function compileFormula(input) {
-  const ast = parseFormula(input);
+/** Compile once. A `\\` keeps LaTeX; otherwise the line is PEMDAS. `names` are extra inputs. */
+export function compileFormula(input, opts = {}) {
+  const names = opts.names || [];
+  const dialect = opts.dialect || (String(input ?? '').includes('\\') ? 'latex' : 'plain');
+  const ast = dialect === 'plain' ? parsePlain(input, names) : parseFormula(input, names);
   const fn = (env) => {
     const n = walk(ast, env);
     return Number.isFinite(n) ? n : 0;

@@ -6,12 +6,13 @@ import {
   addNode, beginEdit, copySelection, currentScope, cutLinks, deleteNodes, duplicateNodes,
   endEdit, ensureGraph, enterGroup, exitGroup, frameNodes, groupNodes, linkSockets, markGraph,
   moveNodes, nodeBox, nodeLabel, pasteClipboard, setCollapsed, setColor, setMuted, setParam,
-  setParamLive, socketXY, undoGraph, redoGraph, ungroupNode,
+  setParamLive, socketXY, undoGraph, redoGraph, ungroupNode, unlinkSockets,
 } from '../nodes/graph.js';
 import { applyToLayer, evaluateGraph, makeContext, previewSize, primaryOutput } from '../nodes/eval.js';
-import { compileFormula, drawFormula } from '../nodes/formula.js';
+import { compileFormula, drawFormula, formulaVarNames } from '../nodes/formula.js';
 import { extractCommands, ollamaEndpoint, repairPrompt, runCommands, taskPrompt, checkModelName, agentReadout, formatAgentDebug, graphBrief } from '../nodes/agent.js';
-import { ollamaGenerate } from './platform.js';
+import { ollamaGenerate, openFiles } from './platform.js';
+import { decodeImage } from '../doc/io.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -175,12 +176,22 @@ export class NodeView {
         const i = g.selected.indexOf(hit.node.id);
         g.selected = i >= 0 ? g.selected.filter((id) => id !== hit.node.id) : [...g.selected, hit.node.id];
       } else if (!g.selected.includes(hit.node.id)) g.selected = [hit.node.id];
+      this.picked = null;
       beginEdit(g);
       this.drag = { kind: 'move', x: w.x, y: w.y, lx: w.x, ly: w.y, ids: [...g.selected] };
       this.#side();
       this.draw();
       return;
     }
+    const link = this.#hitLink(w.x, w.y);
+    if (link) {
+      this.picked = link;
+      if (!e.shiftKey) g.selected = [];
+      this.#side();
+      this.draw();
+      return;
+    }
+    this.picked = null;
     if (!e.shiftKey) g.selected = [];
     this.drag = { kind: 'box', x0: w.x, y0: w.y, x1: w.x, y1: w.y, shift: e.shiftKey, base: [...g.selected] };
     this.draw();
@@ -330,8 +341,16 @@ export class NodeView {
       if (!a || !b) continue;
       const p = socketXY(a, 'out', l.out);
       const q = socketXY(b, 'in', l.in);
-      const d = pointSeg(x, y, p.x, p.y, q.x, q.y);
-      if (d < bestD) { bestD = d; best = l; }
+      const dx = Math.max(36, Math.abs(q.x - p.x) * 0.45);
+      let prev = p;
+      for (let i = 1; i <= 12; i++) {
+        const t = i / 12, u = 1 - t;
+        const cx = u * u * u * p.x + 3 * u * u * t * (p.x + dx) + 3 * u * t * t * (q.x - dx) + t * t * t * q.x;
+        const cy = u * u * u * p.y + 3 * u * u * t * p.y + 3 * u * t * t * q.y + t * t * t * q.y;
+        const d = pointSeg(x, y, prev.x, prev.y, cx, cy);
+        if (d < bestD) { bestD = d; best = l; }
+        prev = { x: cx, y: cy };
+      }
     }
     return best;
   }
@@ -393,6 +412,12 @@ export class NodeView {
     }
     if (k === 'a' && e.altKey) { g.selected = []; this.draw(); this.#side(); return true; }
     if (k === 'Delete' || k === 'Backspace' || (k === 'x' && !ctrl) || (k === 'X' && !ctrl)) {
+      if (this.picked && !g.selected.length) {
+        unlinkSockets(g, this.picked.from, this.picked.out, this.picked.to, this.picked.in);
+        this.picked = null;
+        this.#changed();
+        return true;
+      }
       deleteNodes(g, g.selected); this.#changed(); return true;
     }
     if (ctrl && (k === 'x' || k === 'X')) { deleteNodes(g, g.selected, { reconnect: true }); this.#changed(); return true; }
@@ -576,10 +601,13 @@ export class NodeView {
     this.closeSearch();
     const w = this.world(e);
     const hit = this.#hit(w.x, w.y);
+    const link = this.#hitLink(w.x, w.y);
     const g = this.graph();
     if (hit?.node && !g.selected.includes(hit.node.id)) g.selected = [hit.node.id];
+    const dropLink = (l) => { unlinkSockets(g, l.from, l.out, l.to, l.in); this.picked = null; this.#changed(); };
     const item = (label, fn) => h('button', { type: 'button', class: 'menu-item', onClick: () => { pop.remove(); fn(); } }, h('span', { class: 'label' }, label));
     const pop = h('div', { class: 'menu', style: { left: `${e.clientX}px`, top: `${e.clientY}px` } },
+      link ? item('Disconnect', () => dropLink(link)) : null,
       item('Add', () => this.openSearch(e.clientX, e.clientY)),
       hit?.node ? item('Duplicate', () => { duplicateNodes(g, g.selected); this.#changed(); }) : null,
       hit?.node ? item('Mute', () => { setMuted(g, g.selected, true); this.#changed(); }) : null,
@@ -807,12 +835,12 @@ export class NodeView {
     this.crumb.replaceChildren(...bits);
   }
 
-  #side() {
+  #side(force = false) {
     this.#syncBar();
     const g = this.graph();
     if (!g) { this.side.replaceChildren(); return; }
     const sig = `${(g.path || []).join('/')}:${(g.selected || []).join(',')}:${g.rev || 0}`;
-    const typing = this.side.contains(document.activeElement);
+    const typing = !force && this.side.contains(document.activeElement);
     if (typing && this.sideSig === `${(g.path || []).join('/')}:${(g.selected || []).join(',')}`) return;
     this.sideSig = `${(g.path || []).join('/')}:${(g.selected || []).join(',')}`;
     const scope = currentScope(g);
@@ -821,7 +849,7 @@ export class NodeView {
       h('h3', null, 'Preview'),
       this.#graphPreview(g),
       h('h3', null, 'Node'),
-      h('p', { class: 'dim nodes-help' }, 'Shift+A add · drag a socket · M mute · H collapse · Ctrl+G group · Tab inside · G grab · Alt-drag cuts links · Ctrl+Shift-click views a node. Repeat on a generator tiles it. Nodes → Water Distortion builds a water set. The picture stays in this panel. V paints it behind the nodes.'),
+      h('p', { class: 'dim nodes-help' }, 'Shift+A add · drag a socket · click a wire and press Delete, or right-click it, to disconnect · M mute · H collapse · Ctrl+G group · Alt-drag also cuts links. Plain math is PEMDAS. Apply commits a formula without leaving the box.'),
     ];
     if (!node) {
       kids.push(h('p', { class: 'dim' }, 'Nothing selected.'));
@@ -837,7 +865,23 @@ export class NodeView {
         if (f.id === 'graph') continue;
         kids.push(this.#field(g, node, f));
       }
-      if (node.type === 'formula') kids.push(this.#formula(node));
+      if (node.type === 'formula') kids.push(this.#formula(g, node));
+      if (node.type === 'curves') kids.push(this.#curveEditor(g, node));
+      if (node.type === 'image') {
+        kids.push(h('button', {
+          type: 'button', class: 'btn', title: 'Copy a file onto a new layer and point this node at it.',
+          onClick: () => this.#importImage(node),
+        }, 'Import image…'));
+      }
+      const links = scope.links.filter((l) => l.from === node.id || l.to === node.id);
+      if (links.length) {
+        kids.push(h('h3', null, 'Connections'));
+        for (const l of links) {
+          kids.push(h('div', { class: 'nodes-field' },
+            h('span', null, `${l.from} ${l.out} → ${l.to} ${l.in}`),
+            h('button', { type: 'button', class: 'btn', onClick: () => { unlinkSockets(g, l.from, l.out, l.to, l.in); this.#changed(); } }, 'Disconnect')));
+        }
+      }
       kids.push(h('div', { class: 'nodes-tags' }, TAGS.map((c) => h('button', {
         type: 'button', class: `tag${node.color === c ? ' on' : ''}`, title: c || 'Default',
         style: { background: c || '#3a3f48' },
@@ -867,10 +911,21 @@ export class NodeView {
     } else if (f.type === 'bool') {
       control = h('input', { type: 'checkbox', checked: !!value, onChange: (e) => { beginEdit(g); commit(e.target.checked, true); endEdit(g); markGraph(this.ed.doc); } });
     } else if (f.type === 'text') {
-      control = h('textarea', { rows: f.id === 'latex' || f.id === 'stops' || f.id === 'curve' ? 3 : 2, value: value ?? '' });
+      control = h('textarea', { rows: f.id === 'latex' || f.id === 'stops' || f.id === 'curve' || f.id === 'vars' ? 3 : 2, value: value ?? '' });
       control.addEventListener('focus', () => beginEdit(g));
       control.addEventListener('input', () => commit(control.value, true));
-      control.addEventListener('blur', () => { if (endEdit(g)) markGraph(this.ed.doc); if (f.id === 'latex') this.#side(); });
+      control.addEventListener('blur', () => { if (endEdit(g)) markGraph(this.ed.doc); if (f.id === 'latex' || f.id === 'vars' || f.id === 'dialect') this.#side(); });
+      const apply = h('button', {
+        type: 'button', class: 'btn', title: 'Use this text now, without clicking off the box.',
+        onClick: () => {
+          commit(control.value, true);
+          if (endEdit(g)) markGraph(this.ed.doc);
+          this.schedule();
+          this.ed.toast('Applied.');
+          if (f.id === 'latex' || f.id === 'vars' || f.id === 'curve') this.#side(true);
+        },
+      }, 'Apply');
+      return h('div', { class: 'nodes-field' }, h('span', null, f.label), control, apply);
     } else if (f.type === 'color') {
       return this.#colorField(g, node, f);
     } else {
@@ -1004,17 +1059,136 @@ export class NodeView {
     if (!this.colorEdit.contains(document.activeElement)) this.#fillRgbInputs(hit.node.params?.color || { r: 1, g: 1, b: 1, a: 1 });
   }
 
-  #formula(node) {
-    const canvas = h('canvas', { width: 240, height: 72, class: 'formula-canvas' });
+  #formula(g, node) {
+    const latex = node.params?.latex || '0';
+    const plain = (node.params?.dialect || (String(latex).includes('\\') ? 'latex' : 'plain')) !== 'latex';
+    const note = plain
+      ? 'Plain math uses PEMDAS: 2 + 3 * 4 is 14. Write r; g; b; a for a colour. u and v are 0–1, x and y are pixels, z is the layer. They stay in step: x = u × width.'
+      : 'LaTeX. \\frac{u}{2} is fine. Plain style is (u + v) / 2 if you would rather not.';
+    const canvas = h('canvas', { width: 240, height: 88, class: 'formula-canvas' });
+    let preview = canvas;
     try {
-      const { ast } = compileFormula(node.params?.latex || '0');
+      const { ast } = compileFormula(plain ? latex.split(';')[0] : latex, { dialect: plain ? 'plain' : 'latex', names: formulaVarNames(node.params?.vars) });
       const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, 240, 72);
-      drawFormula(ctx, ast, 8, 36, 18);
+      ctx.clearRect(0, 0, 240, 88);
+      drawFormula(ctx, ast, 8, 48, 18);
     } catch (err) {
-      return h('p', { class: 'nodes-error' }, err.message);
+      preview = h('p', { class: 'nodes-error' }, err.message);
     }
-    return canvas;
+    const apply = h('button', {
+      type: 'button', class: 'btn',
+      onClick: () => {
+        if (endEdit(g)) markGraph(this.ed.doc);
+        this.schedule();
+        this.#side(true);
+        this.ed.toast('Formula applied.');
+      },
+    }, 'Apply');
+    return h('div', { class: 'nodes-formula' },
+      h('p', { class: 'dim nodes-help' }, note),
+      preview,
+      h('a', {
+        href: 'https://www.desmos.com/calculator',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        class: 'linkish',
+      }, 'Open Desmos graph calculator'),
+      apply);
+  }
+
+  #curveEditor(g, node) {
+    const canvas = h('canvas', { width: 220, height: 120, class: 'formula-canvas' });
+    const parse = (text) => {
+      const pts = [];
+      for (const part of String(text || '').trim().split(/\s+/)) {
+        const [xs, ys] = part.split(',');
+        const x = +xs, y = +ys;
+        if (Number.isFinite(x) && Number.isFinite(y)) pts.push({ x, y });
+      }
+      return pts.length >= 2 ? pts : [{ x: 0, y: 0 }, { x: 1, y: 1 }];
+    };
+    const format = (pts) => pts.map((p) => `${Math.round(p.x * 1000) / 1000},${Math.round(p.y * 1000) / 1000}`).join(' ');
+    let pts = parse(node.params?.curve);
+    const paint = () => {
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, 220, 120);
+      ctx.strokeStyle = '#8ea0b8';
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const x = 10 + p.x * 200, y = 110 - p.y * 100;
+        if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      });
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      for (const p of pts) {
+        ctx.beginPath();
+        ctx.arc(10 + p.x * 200, 110 - p.y * 100, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+    canvas.addEventListener('pointerdown', (ev) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = (ev.clientX - rect.left) / rect.width;
+      const y = 1 - (ev.clientY - rect.top) / rect.height;
+      let best = 0, bestD = Infinity;
+      pts.forEach((p, i) => {
+        const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+        if (d < bestD) { best = i; bestD = d; }
+      });
+      beginEdit(g);
+      const move = (e2) => {
+        const r = canvas.getBoundingClientRect();
+        pts[best] = {
+          x: clamp((e2.clientX - r.left) / r.width, 0, 1),
+          y: clamp(1 - (e2.clientY - r.top) / r.height, 0, 1),
+        };
+        setParamLive(g, node.id, 'curve', format(pts));
+        paint();
+        this.schedule();
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        pts = [...pts].sort((a, b) => a.x - b.x);
+        setParamLive(g, node.id, 'curve', format(pts));
+        if (endEdit(g)) markGraph(this.ed.doc);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    paint();
+    return h('div', null, h('p', { class: 'dim nodes-help' }, 'Drag a point. The same curve is applied to red, green and blue.'), canvas);
+  }
+
+  async #importImage(node) {
+    const g = this.graph();
+    const doc = this.ed.doc;
+    if (!g || !doc) return;
+    const files = await openFiles();
+    const file = files?.[0];
+    if (!file?.bytes) return;
+    let img;
+    try { img = await decodeImage(file.bytes); }
+    catch (err) { this.ed.toast(err.message || 'Could not read that image.'); return; }
+    const name = String(file.name || 'Image').replace(/\.[^.]+$/, '') || 'Image';
+    const layer = doc.addLayer({ name });
+    const blank = { width: doc.width, height: doc.height, data: new Uint8ClampedArray(doc.width * doc.height * 4) };
+    const w = Math.min(doc.width, img.width), h = Math.min(doc.height, img.height);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const s = (y * img.width + x) * 4;
+        const d = (y * doc.width + x) * 4;
+        blank.data[d] = img.data[s]; blank.data[d + 1] = img.data[s + 1];
+        blank.data[d + 2] = img.data[s + 2]; blank.data[d + 3] = img.data[s + 3];
+      }
+    }
+    layer.replaceImage(blank);
+    setParam(g, node.id, 'source', 'index');
+    setParam(g, node.id, 'index', doc.layers.indexOf(layer));
+    this.#changed();
+    this.ed.toast(img.width === doc.width && img.height === doc.height
+      ? `Imported ${name} as a layer.`
+      : `Imported ${name} at the top left of this ${doc.width}×${doc.height} document.`);
   }
 
   #thumb(node, value) {
@@ -1226,7 +1400,8 @@ export class NodeView {
     if (!a || !b) return;
     const p = socketXY(a, 'out', l.out);
     const q = socketXY(b, 'in', l.in);
-    this.#wire(ctx, p.x, p.y, q.x, q.y, '#8ea0b8');
+    const on = this.picked && this.picked.from === l.from && this.picked.out === l.out && this.picked.to === l.to && this.picked.in === l.in;
+    this.#wire(ctx, p.x, p.y, q.x, q.y, on ? '#ffb020' : '#8ea0b8');
   }
 
   #wire(ctx, x0, y0, x1, y1, color) {

@@ -199,3 +199,100 @@ export function encodeGif(img) {
   out[p++] = 0x3b;
   return out.subarray(0, p);
 }
+
+/** Little-endian RGB565 after a 16-byte header: S565, width, height, 5, 6, 5.
+ *  Godot's Image.FORMAT_RGB565 is the pixel block, not this header. */
+export function encodeRgb565(img) {
+  const w = img.width | 0, h = img.height | 0;
+  const out = new Uint8Array(16 + w * h * 2);
+  out[0] = 0x53; out[1] = 0x35; out[2] = 0x36; out[3] = 0x35;
+  u32(out, 4, w);
+  u32(out, 8, h);
+  out[12] = 5; out[13] = 6; out[14] = 5;
+  let p = 16;
+  const data = img.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const px = ((data[i] >> 3) << 11) | ((data[i + 1] >> 2) << 5) | (data[i + 2] >> 3);
+    out[p++] = px & 255;
+    out[p++] = (px >> 8) & 255;
+  }
+  return out;
+}
+
+function pushBytes(parts, bytes) {
+  parts.push(bytes);
+}
+
+/** Animated GIF89a. `frames` are RGBA images of the same size. Delay comes from `fps`. Loops forever. */
+export function encodeGifFrames(frames, { fps = 12 } = {}) {
+  if (!frames?.length) throw new Error('No frames to encode.');
+  const w = frames[0].width | 0, h = frames[0].height | 0;
+  let transparent = false;
+  const sample = [];
+  for (const img of frames) {
+    const step = Math.max(1, Math.floor((img.data.length / 4) / 400));
+    for (let i = 0; i < img.data.length; i += step * 4) {
+      if (img.data[i + 3] < 128) { transparent = true; continue; }
+      sample.push(img.data[i], img.data[i + 1], img.data[i + 2], 255);
+    }
+  }
+  const pal = paletteOf({ width: Math.max(1, sample.length / 4), height: 1, data: Uint8ClampedArray.from(sample) });
+  if (transparent) {
+    pal.transparent = true;
+    pal.colors = pal.colors.slice(0, 255);
+  }
+  const colors = pal.colors;
+  const count = colors.length + (pal.transparent ? 1 : 0);
+  let size = 2;
+  while ((1 << size) < Math.max(2, count)) size++;
+  const tableLen = 1 << size;
+  const minCodeSize = Math.max(2, size);
+  const delay = Math.max(2, Math.round(100 / Math.max(1, fps)));
+  const parts = [];
+  const header = new Uint8Array(6 + 7 + tableLen * 3);
+  header.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61], 0);
+  let p = 6;
+  u16(header, p, w); p += 2;
+  u16(header, p, h); p += 2;
+  header[p++] = 0x80 | ((size - 1) << 4) | (size - 1);
+  header[p++] = 0;
+  header[p++] = 0;
+  for (let i = 0; i < tableLen; i++) {
+    const c = pal.transparent ? (i === 0 ? [0, 0, 0] : colors[i - 1]) : colors[i];
+    header[p++] = c ? c[0] : 0;
+    header[p++] = c ? c[1] : 0;
+    header[p++] = c ? c[2] : 0;
+  }
+  parts.push(header);
+  const loop = new Uint8Array(19);
+  loop.set([0x21, 0xff, 0x0b], 0);
+  loop.set([0x4e, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2e, 0x30], 3);
+  loop[14] = 3; loop[15] = 1; loop[16] = 0; loop[17] = 0; loop[18] = 0;
+  parts.push(loop);
+  for (const img of frames) {
+    const indices = indexPixels(img, pal);
+    const compressed = lzwPairs(indices, minCodeSize);
+    const gce = new Uint8Array([0x21, 0xf9, 0x04, pal.transparent ? 0x01 : 0x00, delay & 255, (delay >> 8) & 255, 0x00, 0x00]);
+    const desc = new Uint8Array(10);
+    desc[0] = 0x2c;
+    u16(desc, 5, w); u16(desc, 7, h);
+    const blocks = [];
+    blocks.push(new Uint8Array([minCodeSize]));
+    for (let i = 0; i < compressed.length; i += 255) {
+      const n = Math.min(255, compressed.length - i);
+      const block = new Uint8Array(1 + n);
+      block[0] = n;
+      block.set(compressed.slice(i, i + n), 1);
+      blocks.push(block);
+    }
+    blocks.push(new Uint8Array([0]));
+    parts.push(gce, desc, ...blocks);
+  }
+  parts.push(new Uint8Array([0x3b]));
+  let len = 0;
+  for (const part of parts) len += part.length;
+  const out = new Uint8Array(len);
+  let o = 0;
+  for (const part of parts) { out.set(part, o); o += part.length; }
+  return out;
+}

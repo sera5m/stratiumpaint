@@ -531,19 +531,25 @@ export function buildHistoryPanel(root, ed) {
       for (const c of node.children) walk(c);
     };
     if (doc.history) walk(doc.history.tree());
+    if (shapes.length) {
+      list.append(h('div', {
+        class: 'history-row empty',
+        title: 'Right-click a shape in this list to edit its position and points. Left-click selects only the pixels that shape painted.',
+      }, 'Right-click a shape to edit it'));
+    }
     for (const node of shapes) {
       const m = node.meta;
       const label = `${m.shape} ${Math.round(Math.abs(m.x1 - m.x0))}×${Math.round(Math.abs(m.y1 - m.y0))}`;
       list.append(h('div', {
         class: 'history-row element-row',
         role: 'treeitem',
-        title: 'Click for the bounding box, right-click to edit',
+        title: 'Right-click to edit the position and points. Left-click selects only the pixels this shape painted.',
         onClick: () => floatShape(ed, m),
         onContextmenu: (e) => { e.preventDefault(); editShape(ed, m); },
       },
       h('span', { class: 'element-kind' }, 'Shape'),
       h('span', { class: 'element-name' }, node.name),
-      h('span', { class: 'element-sub' }, label)));
+      h('span', { class: 'element-sub' }, `${label} · right-click to edit`)));
     }
     if (!doc.layers.length && !doc.selection && !shapes.length) {
       list.append(h('div', { class: 'history-row empty' }, 'Nothing on the canvas'));

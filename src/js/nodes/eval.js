@@ -3,7 +3,7 @@
 import { clamp } from '../core/util.js';
 import { blendByMask, cropImage } from '../core/image.js';
 import { maskBounds } from '../core/mask.js';
-import { compileFormula, formulaEnv } from './formula.js';
+import { compileFormula, formulaEnv, formulaVarNames } from './formula.js';
 import { socketsOf } from './types.js';
 
 const formulaCache = new Map();
@@ -103,9 +103,9 @@ function evalNode(node, inputs, ctx) {
   switch (node.type) {
     case 'value': return { value: { kind: 'value', v: num(p.value) } };
     case 'rgb': return { color: colorOf(p.color) };
-    case 'time': return { value: { kind: 'value', v: ctx.time || 0 } };
+    case 'time': return { value: { kind: 'value', v: ctx.time || 0 }, speed: { kind: 'value', v: num(p.speed || 0) } };
     case 'image': return { image: readLayer(ctx, p) };
-    case 'texcoord': return texcoord(w, h);
+    case 'texcoord': return texcoord(w, h, ctx);
     case 'viewer':
     case 'composite': return { image: inputs.image || colorOf(null) };
     case 'reroute': return { out: inputs.in ?? zero(p.kind || 'value') };
@@ -136,10 +136,11 @@ function evalNode(node, inputs, ctx) {
     case 'colorbalance': return { color: colorMap(inputs.color, w, h, (c) => balancePx(c, p)) };
     case 'levels': return levelsNode(node, inputs, w, h);
     case 'rgb2bw': return { value: bwNode(inputs.color, w, h) };
-    case 'math': return { value: mathNode(node, inputs, w, h) };
+    case 'math': return mathOutputs(mathNode(node, inputs, w, h), w, h);
+    case 'multiply': return multiplyNode(node, inputs, w, h);
     case 'maprange': return { value: mapRangeNode(node, inputs, w, h) };
     case 'clamp': return { value: clampNode(node, inputs, w, h) };
-    case 'formula': return { value: formulaNode(node, inputs, ctx) };
+    case 'formula': return formulaNode(node, inputs, ctx);
     case 'switch': return { out: switchNode(node, inputs, w, h) };
     case 'compare': return { value: compareNode(node, inputs, w, h) };
     case 'separatexyz': return separateXYZ(inputs.vector, w, h);
@@ -152,6 +153,10 @@ function evalNode(node, inputs, ctx) {
     case 'gradient': return gradientNode(node, inputs, ctx);
     case 'brick': return brickNode(node, inputs, ctx);
     case 'whitenoise': return whiteNode(node, inputs, ctx);
+    case 'stripes': return stripeNode(node, inputs, ctx);
+    case 'dots': return dotsNode(node, inputs, ctx);
+    case 'hexgrid': return hexNode(node, inputs, ctx);
+    case 'gencolor': return genColorNode(node, inputs, ctx);
     case 'grunge': return grungeNode(node, inputs, ctx);
     case 'water': return waterNode(node, inputs, ctx);
     case 'circle': return shapeNode(node, inputs, ctx, 'circle');
@@ -163,6 +168,9 @@ function evalNode(node, inputs, ctx) {
     case 'blur': return { image: blurImage(asImage(inputs.image, w, h), Math.round((p.radius || 0) * (ctx.scale || 1)), p.tile === true) };
     case 'sharpen': return { image: sharpenImage(inputs.image, p, ctx) };
     case 'pixelate': return { image: pixelate(inputs.image, p.cells || 16, w, h) };
+    case 'dither': return { image: ditherNode(inputs.image, p, w, h) };
+    case 'glitch': return { image: glitchNode(inputs.image, p, w, h) };
+    case 'bitdepth': return { image: bitDepthNode(inputs.image, p, w, h) };
     case 'glare': return { image: glare(inputs.image, p, ctx) };
     case 'dilate': return { image: dilate(inputs.image, p, ctx) };
     case 'transform': return { image: transformImage(inputs.image, p, w, h) };
@@ -311,11 +319,17 @@ function readLayer(ctx, p) {
   return { kind: 'image', width: ctx.width, height: ctx.height, data };
 }
 
-function texcoord(w, h) {
+function texcoord(w, h, ctx) {
+  const docW = ctx?.docWidth || w;
+  const docH = ctx?.docHeight || h;
+  const layer = ctx?.doc?.active || 0;
   const uv = imageOf(w, h, (u, v) => [u, v, 0, 1]);
   const U = imageOf(w, h, (u) => [u, u, u, 1]);
   const V = imageOf(w, h, (_u, v) => [v, v, v, 1]);
-  return { uv, u: U, v: V };
+  // Absolute pixels stay locked to the 0..1 coordinates: x = u * width, y = v * height.
+  const X = imageOf(w, h, (u) => { const x = u * docW; return [x, x, x, 1]; });
+  const Y = imageOf(w, h, (_u, v) => { const y = v * docH; return [y, y, y, 1]; });
+  return { uv, u: U, v: V, x: X, y: Y, z: { kind: 'value', v: layer } };
 }
 
 function uvOf(inputs, u, v, i) {
@@ -404,31 +418,93 @@ function switchNode(node, inputs, w, h) {
   return imageOf(w, h, (_u, _v, x, y) => pxAt(fac(y * w + x) >= 0.5 ? inputs.b : inputs.a, y * w + x));
 }
 
-function formulaNode(node, inputs, ctx) {
-  const latex = node.params?.latex || '0';
-  let compiled = formulaCache.get(latex);
-  if (!compiled) {
-    compiled = compileFormula(latex);
-    formulaCache.set(latex, compiled);
-  }
-  const { width: w, height: h } = ctx;
-  const pixels = !!node.params?.pixels;
-  return imageOf(w, h, (u, v, x, y) => {
+function mathOutputs(value, w, h) {
+  if (value?.kind === 'image') return { value, color: value, alpha: value };
+  const n = value?.v || 0;
+  return { value, color: { kind: 'color', r: n, g: n, b: n, a: 1 }, alpha: value };
+}
+
+function multiplyNode(node, inputs, w, h) {
+  const mode = node.params?.mode || 'alpha';
+  const color = imageOf(w, h, (_u, _v, x, y) => {
     const i = y * w + x;
-    const a = pxAt(inputs.a, i);
+    const A = pxAt(inputs.a, i);
+    const B = pxAt(inputs.b, i);
+    if (mode === 'vector') return [A[0] * B[0], A[1] * B[1], A[2] * B[2], 1];
+    if (mode === 'rgb') return [A[0] * B[0], A[1] * B[1], A[2] * B[2], A[3]];
+    const mask = inputs.fac != null ? numAt(inputs.fac, i) : B[3];
+    return [A[0] * mask, A[1] * mask, A[2] * mask, mask];
+  });
+  return { color, alpha: channelLike(color, (c) => c[3]) };
+}
+
+function formulaParts(latex, dialect) {
+  if (dialect === 'latex') return [String(latex || '0')];
+  const parts = [];
+  let cur = '', depth = 0;
+  for (const ch of String(latex || '0')) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ';' && depth === 0) { parts.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts.length ? parts : ['0'];
+}
+
+function formulaNode(node, inputs, ctx) {
+  const p = node.params || {};
+  const latex = p.latex || '0';
+  const names = formulaVarNames(p.vars);
+  const dialect = p.dialect || (String(latex).includes('\\') ? 'latex' : 'plain');
+  const parts = formulaParts(latex, dialect);
+  const compiled = parts.map((src) => {
+    const key = `${dialect}|${names.join(',')}|${src}`;
+    let hit = formulaCache.get(key);
+    if (!hit) {
+      hit = compileFormula(src, { dialect, names });
+      formulaCache.set(key, hit);
+    }
+    return hit;
+  });
+  const { width: w, height: h } = ctx;
+  const pixels = !!p.pixels;
+  const zLayer = ctx.doc?.active || 0;
+  const run = (fn, env) => {
+    const n = fn(env);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const image = imageOf(w, h, (u, v, x, y) => {
+    const i = y * w + x;
+    const sample = pxAt(inputs.a, i);
     const docX = u * ctx.docWidth;
     const docY = v * ctx.docHeight;
     const env = formulaEnv({
       u: pixels ? docX : u, v: pixels ? docY : v,
-      x: docX, y: docY,
-      r: a[0], g: a[1], b: a[2], a: a[3],
+      x: docX, y: docY, z: zLayer,
+      r: sample[0], g: sample[1], b: sample[2], a: sample[3],
       A: numAt(inputs.a, i), B: numAt(inputs.b, i), C: numAt(inputs.c, i),
       t: ctx.time || 0, W: ctx.docWidth, H: ctx.docHeight,
     });
-    const n = compiled.fn(env);
-    const r = Number.isFinite(n) ? n : 0;
-    return [r, r, r, 1];
+    for (const name of names) env[name] = numAt(inputs[name], i);
+    if (compiled.length >= 3) {
+      const r = run(compiled[0].fn, env);
+      const g = run(compiled[1].fn, env);
+      const b = run(compiled[2].fn, env);
+      const a = compiled[3] ? run(compiled[3].fn, env) : 1;
+      return [r, g, b, a];
+    }
+    const n = run(compiled[0].fn, env);
+    return [n, n, n, 1];
   });
+  if (compiled.length >= 3) {
+    return {
+      value: channelLike(image, (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]),
+      color: image,
+      alpha: channelLike(image, (c) => c[3]),
+    };
+  }
+  return { value: image, color: image, alpha: channelLike(image, (c) => c[0]) };
 }
 
 function mixChannels(mode, a, b) {
@@ -907,6 +983,69 @@ function checkerNode(node, inputs, ctx) {
   const mask = channelLike(fac, (c) => (c[0] + c[1] + c[2]) / 3);
   return { color: fac, fac: mask };
 }
+function paintPair(node, inputs, ctx, pick) {
+  const p = node.params || {};
+  const c1 = colorOf(p.color1), c2 = colorOf(p.color2);
+  const color = imageOf(ctx.width, ctx.height, (u, v, x, y) => {
+    const i = y * ctx.width + x;
+    const uv = uvOf(inputs, u, v, i);
+    const on = pick(uv, p);
+    const A = inputs.color1 ? pxAt(inputs.color1, i) : [c1.r, c1.g, c1.b, c1.a];
+    const B = inputs.color2 ? pxAt(inputs.color2, i) : [c2.r, c2.g, c2.b, c2.a];
+    return on ? B : A;
+  });
+  return { color, fac: channelLike(color, (c) => (c[0] + c[1] + c[2]) / 3) };
+}
+function stripeNode(node, inputs, ctx) {
+  return paintPair(node, inputs, ctx, (uv, p) => {
+    const scale = Math.max(0.0001, num(p.scale || 8));
+    const cells = p.tile === false ? scale : Math.max(1, Math.round(scale));
+    const t = p.axis === 'y' ? uv[1] : uv[0];
+    const u0 = p.tile === false ? t : fract(t);
+    return Math.floor(u0 * cells) & 1;
+  });
+}
+function dotsNode(node, inputs, ctx) {
+  return paintPair(node, inputs, ctx, (uv, p) => {
+    const scale = Math.max(1, p.tile === false ? num(p.scale || 8) : Math.round(num(p.scale || 8)));
+    const radius = num(p.radius ?? 0.32);
+    const u0 = p.tile === false ? uv[0] * scale : fract(uv[0]) * scale;
+    const v0 = p.tile === false ? uv[1] * scale : fract(uv[1]) * scale;
+    const du = u0 - Math.floor(u0) - 0.5, dv = v0 - Math.floor(v0) - 0.5;
+    return Math.hypot(du, dv) >= radius;
+  });
+}
+function hexRound(q, r) {
+  const s = -q - r;
+  let rq = Math.round(q), rr = Math.round(r), rs = Math.round(s);
+  const dq = Math.abs(rq - q), dr = Math.abs(rr - r), ds = Math.abs(rs - s);
+  if (dq > dr && dq > ds) rq = -rr - rs;
+  else if (dr > ds) rr = -rq - rs;
+  return [rq, rr];
+}
+function hexNode(node, inputs, ctx) {
+  return paintPair(node, inputs, ctx, (uv, p) => {
+    const n = Math.max(1, p.tile === false ? num(p.scale || 8) : Math.round(num(p.scale || 8)));
+    const x = uv[0] * n, y = uv[1] * n;
+    const q = (Math.sqrt(3) / 3) * x - y / 3;
+    const r = (2 / 3) * y;
+    const [hq, hr] = hexRound(q, r);
+    return (hq + hr) & 1;
+  });
+}
+function genColorNode(node, _inputs, ctx) {
+  const p = node.params || {};
+  const count = Math.max(2, Math.round(num(p.count || 5)));
+  const seed = num(p.seed || 1);
+  return {
+    color: imageOf(ctx.width, ctx.height, (u) => {
+      const i = Math.min(count - 1, Math.floor(u * count));
+      const hue = fract(seed * 0.137 + i * 0.61803398875);
+      const rgb = hsvToRgb(hue, 0.62, 0.9);
+      return [rgb[0], rgb[1], rgb[2], 1];
+    }),
+  };
+}
 function gradientNode(node, inputs, ctx) {
   const p = node.params || {};
   const kind = p.kind || 'linear';
@@ -1185,6 +1324,60 @@ function pixelate(v, cells, w, h) {
   const src = asImage(v, w, h);
   const n = Math.max(1, cells | 0);
   return imageOf(w, h, (u, v0) => sampleBilinear(src, (Math.floor(u * n) + 0.5) / n, (Math.floor(v0 * n) + 0.5) / n));
+}
+const BAYER4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+];
+const BIT_PACK = { rgb565: [5, 6, 5], rgb555: [5, 5, 5], rgb444: [4, 4, 4], rgb332: [3, 3, 2], rgb888: [8, 8, 8], bw: [1, 1, 1] };
+function bitTriple(p) {
+  if (p?.preset && p.preset !== 'custom' && BIT_PACK[p.preset]) return BIT_PACK[p.preset];
+  return [Math.round(num(p?.rBits || 5)), Math.round(num(p?.gBits || 6)), Math.round(num(p?.bBits || 5))];
+}
+function quantUnit(v, bits) {
+  const steps = (1 << Math.max(1, Math.min(8, bits | 0))) - 1;
+  const n = Math.round(clamp(v, 0, 1) * steps);
+  return steps ? n / steps : 0;
+}
+function bitDepthNode(v, p, w, h) {
+  const [rb, gb, bb] = bitTriple(p);
+  const src = asImage(v, w, h);
+  return imageOf(w, h, (_u, _v0, x, y) => {
+    const c = pxAt(src, y * w + x);
+    return [quantUnit(c[0], rb), quantUnit(c[1], gb), quantUnit(c[2], bb), c[3]];
+  });
+}
+function ditherNode(v, p, w, h) {
+  const [rb, gb, bb] = bitTriple(p);
+  const src = asImage(v, w, h);
+  const steps = (bits) => (1 << Math.max(1, Math.min(8, bits | 0))) - 1;
+  const rs = steps(rb), gs = steps(gb), bs = steps(bb);
+  return imageOf(w, h, (_u, _v0, x, y) => {
+    const c = pxAt(src, y * w + x);
+    const t = (BAYER4[y & 3][x & 3] + 0.5) / 16 - 0.5;
+    const q = (n, s) => quantUnit(n + t / s, Math.round(Math.log2(s + 1)));
+    return [q(c[0], rs), q(c[1], gs), q(c[2], bs), c[3]];
+  });
+}
+function glitchNode(v, p, w, h) {
+  const src = asImage(v, w, h);
+  const amount = clamp(num(p.amount ?? 0.2), 0, 1);
+  const split = Math.round(num(p.split ?? 4));
+  const seed = num(p.seed || 1);
+  const at = (x, y, ch) => {
+    const xx = ((x % w) + w) % w;
+    const yy = ((y % h) + h) % h;
+    return src.data[(yy * w + xx) * 4 + ch];
+  };
+  return imageOf(w, h, (_u, _v0, x, y) => {
+    let n = Math.imul(y + 1, 374761393) ^ Math.imul(seed + 1, 668265263);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    const roll = (((n ^ (n >>> 16)) >>> 0) / 4294967296) * 2 - 1;
+    const shift = Math.round(roll * amount * w);
+    return [at(x + shift + split, y, 0), at(x + shift, y, 1), at(x + shift - split, y, 2), at(x + shift, y, 3)];
+  });
 }
 function glare(v, p, ctx) {
   const src = asImage(v, ctx.width, ctx.height);
@@ -1504,6 +1697,25 @@ export function summarize(value, w, h, samples = [[0.5, 0.5]]) {
       return { u, v, r: img.data[o], g: img.data[o + 1], b: img.data[o + 2], a: img.data[o + 3] };
     }),
   };
+}
+
+/** One picture per frame. `t` in a formula is seconds (`frame / fps`). Speed is the Time node's px/s. */
+export function graphFrames(doc, { frames = 8, fps = 12 } = {}) {
+  const graph = doc?.nodeGraph;
+  const id = applyTarget(graph);
+  if (!id) throw new Error('The graph has no Composite or Viewer to export.');
+  const node = graph.nodes.find((n) => n.id === id);
+  const count = Math.max(1, Math.min(120, Math.round(+frames || 1)));
+  const rate = Math.max(1, Math.min(60, Math.round(+fps || 1)));
+  const images = [];
+  for (let i = 0; i < count; i++) {
+    const ctx = makeContext(doc, doc.width, doc.height);
+    ctx.time = i / rate;
+    const { values } = evaluateGraph(graph, ctx);
+    images.push(floatToUint8(asImage(primaryOutput(values, node), doc.width, doc.height)));
+  }
+  const speed = +(graph.nodes.find((n) => n.type === 'time')?.params?.speed || 0);
+  return { images, fps: rate, frames: count, speed };
 }
 
 export function applyTarget(graph, nodeId) {

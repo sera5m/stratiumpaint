@@ -2,6 +2,7 @@
 // Kinds convert on their own: a number fills an image, an image used as a number is its average.
 // This is a raster compositor plus texture nodes, not a path tracer. Shader BSDFs, movie
 // clips, render layers, cryptomatte, tracking and physical defocus are intentionally absent.
+import { formulaVarNames } from './formula.js';
 
 export const CATEGORIES = [
   ['input', 'Input', '#6aa2ff'],
@@ -44,13 +45,18 @@ export const NODE_TYPES = {
   },
   texcoord: {
     category: 'input', label: 'Texture Coordinate',
-    inputs: [], outputs: [sock('uv', 'UV', 'image'), sock('u', 'U', 'value'), sock('v', 'V', 'value')],
+    inputs: [],
+    outputs: [
+      sock('uv', 'UV', 'image'), sock('u', 'U', 'value'), sock('v', 'V', 'value'),
+      sock('x', 'X px', 'value'), sock('y', 'Y px', 'value'), sock('z', 'Layer', 'value'),
+    ],
     params: [],
   },
   time: {
     category: 'input', label: 'Time',
-    inputs: [], outputs: [sock('value', 'Time', 'value')],
-    params: [],
+    inputs: [],
+    outputs: [sock('value', 'Seconds', 'value'), sock('speed', 'px/s', 'value')],
+    params: [num('speed', 'Speed (px/s)', 32, -4000, 4000, 1)],
   },
   viewer: {
     category: 'output', label: 'Viewer',
@@ -190,7 +196,7 @@ export const NODE_TYPES = {
   math: {
     category: 'converter', label: 'Math',
     inputs: [sock('a', 'A', 'value'), sock('b', 'B', 'value'), sock('c', 'C', 'value')],
-    outputs: [sock('value', 'Value', 'value')],
+    outputs: [sock('value', 'Value', 'value'), sock('color', 'Color', 'color'), sock('alpha', 'Alpha', 'value')],
     params: [sel('op', 'Operation', 'add', [
       ['add', 'Add'], ['subtract', 'Subtract'], ['multiply', 'Multiply'], ['divide', 'Divide'],
       ['power', 'Power'], ['log', 'Log'], ['sqrt', 'Square Root'], ['abs', 'Absolute'],
@@ -199,6 +205,16 @@ export const NODE_TYPES = {
       ['sin', 'Sine'], ['cos', 'Cosine'], ['tan', 'Tangent'], ['asin', 'Arcsine'], ['acos', 'Arccosine'],
       ['atan', 'Arctangent'], ['atan2', 'Arctan2'], ['sinh', 'Hyperbolic Sine'], ['sign', 'Sign'],
       ['smoothmin', 'Smooth Minimum'], ['clamp', 'Clamp'], ['compare', 'Less Than'],
+    ])],
+  },
+  multiply: {
+    category: 'color', label: 'Multiply',
+    inputs: [sock('a', 'A', 'color'), sock('b', 'B', 'color'), sock('fac', 'Mask', 'value')],
+    outputs: [sock('color', 'Color', 'color'), sock('alpha', 'Alpha', 'value')],
+    params: [sel('mode', 'Mode', 'alpha', [
+      ['rgb', 'RGB × RGB (keep A’s alpha)'],
+      ['alpha', 'Colour × alpha (alpha becomes the mask)'],
+      ['vector', 'Vector × vector (not a colour)'],
     ])],
   },
   maprange: {
@@ -220,8 +236,13 @@ export const NODE_TYPES = {
   formula: {
     category: 'converter', label: 'Formula',
     inputs: [sock('a', 'A', 'color'), sock('b', 'B', 'value'), sock('c', 'C', 'value')],
-    outputs: [sock('value', 'Value', 'value')],
-    params: [txt('latex', 'LaTeX', '\\frac{u + v}{2}'), bool('pixels', 'Pixels', false)],
+    outputs: [sock('value', 'Value', 'value'), sock('color', 'Color', 'color'), sock('alpha', 'Alpha', 'value')],
+    params: [
+      sel('dialect', 'Style', 'plain', [['plain', 'Plain (PEMDAS)'], ['latex', 'LaTeX']]),
+      txt('latex', 'Expression', '(u + v) / 2'),
+      txt('vars', 'Extra inputs', ''),
+      bool('pixels', 'Pixels', false),
+    ],
   },
   switch: {
     category: 'converter', label: 'Switch',
@@ -341,6 +362,43 @@ export const NODE_TYPES = {
     outputs: [sock('color', 'Color', 'color'), sock('value', 'Value', 'value')],
     params: [num('seed', 'Seed', 0, 0, 999, 1)],
   },
+  stripes: {
+    category: 'texture', label: 'Stripes',
+    inputs: [sock('vector', 'Vector', 'vector'), sock('color1', 'Color 1', 'color'), sock('color2', 'Color 2', 'color')],
+    outputs: [sock('color', 'Color', 'color'), sock('fac', 'Fac', 'value')],
+    params: [
+      sel('axis', 'Axis', 'x', [['x', 'Vertical'], ['y', 'Horizontal']]),
+      num('scale', 'Scale', 8, 0.1, 200, 0.1),
+      col('color1', 'Color 1', 0.08, 0.08, 0.1, 1), col('color2', 'Color 2', 0.85, 0.82, 0.7, 1),
+      bool('tile', 'Repeat', true),
+    ],
+  },
+  dots: {
+    category: 'texture', label: 'Dots',
+    inputs: [sock('vector', 'Vector', 'vector'), sock('color1', 'Dot', 'color'), sock('color2', 'Ground', 'color')],
+    outputs: [sock('color', 'Color', 'color'), sock('fac', 'Fac', 'value')],
+    params: [
+      num('scale', 'Scale', 8, 0.5, 80, 0.1), num('radius', 'Radius', 0.32, 0.05, 0.7, 0.01),
+      col('color1', 'Dot', 0.9, 0.85, 0.75, 1), col('color2', 'Ground', 0.12, 0.1, 0.1, 1),
+      bool('tile', 'Repeat', true),
+    ],
+  },
+  hexgrid: {
+    category: 'texture', label: 'Hex Grid',
+    inputs: [sock('vector', 'Vector', 'vector'), sock('color1', 'Color 1', 'color'), sock('color2', 'Color 2', 'color')],
+    outputs: [sock('color', 'Color', 'color'), sock('fac', 'Fac', 'value')],
+    params: [
+      num('scale', 'Scale', 8, 0.5, 64, 0.1),
+      col('color1', 'Color 1', 0.15, 0.35, 0.28, 1), col('color2', 'Color 2', 0.75, 0.82, 0.7, 1),
+      bool('tile', 'Repeat', true),
+    ],
+  },
+  gencolor: {
+    category: 'color', label: 'Generated Color',
+    inputs: [],
+    outputs: [sock('color', 'Color', 'color')],
+    params: [num('seed', 'Seed', 1, 0, 999, 1), num('count', 'Colors', 5, 2, 16, 1)],
+  },
   circle: {
     category: 'texture', label: 'Circle',
     inputs: [sock('fill', 'Fill', 'color'), sock('border', 'Border', 'color')],
@@ -421,6 +479,33 @@ export const NODE_TYPES = {
     inputs: [sock('image', 'Image', 'image')],
     outputs: [sock('image', 'Image', 'image')],
     params: [num('cells', 'Cells', 16, 1, 256, 1)],
+  },
+  dither: {
+    category: 'filter', label: 'Dither',
+    inputs: [sock('image', 'Image', 'image')],
+    outputs: [sock('image', 'Image', 'image')],
+    params: [
+      sel('preset', 'Bits', 'rgb565', [['rgb565', 'RGB565'], ['rgb555', 'RGB555'], ['rgb444', 'RGB444'], ['rgb332', 'RGB332'], ['bw', '1-bit'], ['custom', 'Custom']]),
+      num('rBits', 'R bits', 5, 1, 8, 1), num('gBits', 'G bits', 6, 1, 8, 1), num('bBits', 'B bits', 5, 1, 8, 1),
+    ],
+  },
+  glitch: {
+    category: 'filter', label: 'Glitch',
+    inputs: [sock('image', 'Image', 'image')],
+    outputs: [sock('image', 'Image', 'image')],
+    params: [
+      num('amount', 'Slice', 0.2, 0, 1, 0.01), num('split', 'RGB split', 4, 0, 64, 1),
+      num('seed', 'Seed', 1, 0, 999, 1),
+    ],
+  },
+  bitdepth: {
+    category: 'filter', label: 'Bit Depth',
+    inputs: [sock('image', 'Image', 'image')],
+    outputs: [sock('image', 'Image', 'image')],
+    params: [
+      sel('preset', 'Pack', 'rgb565', [['rgb565', 'RGB565'], ['rgb555', 'RGB555'], ['rgb444', 'RGB444'], ['rgb332', 'RGB332'], ['rgb888', 'RGB888'], ['custom', 'Custom']]),
+      num('rBits', 'R bits', 5, 1, 8, 1), num('gBits', 'G bits', 6, 1, 8, 1), num('bBits', 'B bits', 5, 1, 8, 1),
+    ],
   },
   glare: {
     category: 'filter', label: 'Glare',
@@ -547,6 +632,11 @@ export function socketsOf(node) {
   if (node.type === 'reroute') {
     const kind = node.params?.kind || 'value';
     return { inputs: [sock('in', '', kind)], outputs: [sock('out', '', kind)] };
+  }
+  if (node.type === 'formula') {
+    const t = NODE_TYPES.formula;
+    const extra = formulaVarNames(node.params?.vars).map((name) => sock(name, name, 'value'));
+    return { inputs: [...(t?.inputs || []), ...extra], outputs: t?.outputs || [] };
   }
   const t = NODE_TYPES[node.type];
   return { inputs: t?.inputs || [], outputs: t?.outputs || [] };

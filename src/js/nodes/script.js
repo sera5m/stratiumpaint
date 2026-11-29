@@ -9,7 +9,7 @@ import {
   unlinkSockets, ungroupNode,
 } from './graph.js';
 import { applyToLayer, evaluateGraph, makeContext, previewSize, primaryOutput, summarize } from './eval.js';
-import { parseFormula } from './formula.js';
+import { compileFormula } from './formula.js';
 
 export const SCRIPT_HELP = {
   protocol: 'One JSON object per line. Each line returns one JSON object with ok:true or ok:false and error.',
@@ -179,8 +179,14 @@ function run(ed, msg) {
   }
   if (cmd === 'formula') {
     const g = needDoc(ed);
-    parseFormula(msg.latex ?? '0');
-    setParam(g, msg.id, 'latex', String(msg.latex ?? '0'));
+    const src = String(msg.latex ?? '0');
+    const dialect = msg.dialect || (src.includes('\\') ? 'latex' : 'plain');
+    const parts = dialect === 'plain'
+      ? src.split(';').map((s) => s.trim()).filter(Boolean)
+      : [src];
+    for (const part of (parts.length ? parts : ['0'])) compileFormula(part, { dialect, names: msg.names || [] });
+    setParam(g, msg.id, 'latex', src);
+    if (msg.dialect) setParam(g, msg.id, 'dialect', msg.dialect);
     changed(ed);
     return { ok: true };
   }

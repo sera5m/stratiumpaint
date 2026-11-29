@@ -235,6 +235,10 @@ export function setParam(g, id, name, value) {
     const hit = findNode(g, id);
     if (!hit) throw new Error(`No node ${id}.`);
     hit.node.params = { ...hit.node.params, [name]: value };
+    if (name === 'vars' && hit.node.type === 'formula') {
+      const ids = new Set(socketsOf(hit.node).inputs.map((s) => s.id));
+      hit.scope.links = hit.scope.links.filter((l) => l.to !== id || ids.has(l.in));
+    }
     return hit.node;
   });
 }

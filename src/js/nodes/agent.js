@@ -15,7 +15,8 @@ const CHEAT = [
   'noise, voronoi, wave, checker, brick, grunge and water repeat when params.tile is true (the default). Turn it off for a one-shot pattern.',
   'water outputs color, height, normal and distort. distort is an RG map around 0.5, which means no offset. tile repeats a vector. warp offsets a vector. seamless hides a photo seam. normal builds a tangent normal from a height.',
   'gradient inputs are start and end (vectors) plus color1 and color2. formula params.pixels true makes u and v pixel coordinates; otherwise they are 0 to 1.',
-  'Formula latex may use \\\\frac{u}{2}, \\\\sin(u \\\\cdot \\\\pi), or u^2+v^2. Variables are u, v, r, g, b, a.',
+  'Formula style is plain PEMDAS (2 + 3 * 4 is 14) or LaTeX (\\\\frac{u}{2}). params.vars names extra inputs. r; g; b; a writes colour and alpha. x and y are pixels, z is the layer, t is seconds.',
+  'Also: stripes, dots, hexgrid, gencolor, dither, glitch, bitdepth, multiply (mode rgb, alpha, or vector), curves, time (speed is px/s).',
   'mix params.mode is one of mix, multiply, screen, overlay, add. wave params.kind is bands or rings.',
 ].join('\n');
 

@@ -18,7 +18,9 @@ import { h } from './dom.js';
 import { adjustOnGPU, GPU_ADJUST_IDS } from '../gpu/filters.js';
 import { cloneImage } from '../core/image.js';
 import { executeLine } from '../nodes/script.js';
+import { encodeGifFrames } from '../core/encode.js';
 import { canRedoGraph, canUndoGraph, ensureGraph, installWater, markGraph, redoGraph, undoGraph } from '../nodes/graph.js';
+import { graphFrames } from '../nodes/eval.js';
 
 const base = (path) => path.split(/[\\/]/).pop();
 
@@ -133,15 +135,50 @@ export function createCommands({ ed, view }) {
     }
     const bytes = await encodeDocument(doc, format, quality);
     const name = `${stripExt(doc.name)}.${meta.ext}`;
+    let saved = name;
     if (platform.isNative) {
       const path = await platform.pickSavePath(name);
       if (!path) return;
       await platform.writeFile(path, bytes);
-      ed.toast(`Converted to ${base(path)}`);
+      saved = base(path);
     } else {
       platform.download(name, bytes, meta.mime);
-      ed.toast(`Converted to ${name}`);
     }
+    if (format === 'rgb565') ed.toast(`Converted to ${saved}. Pixels are little-endian RGB565 after a 16-byte S565 header. Godot 4 can load that block as Image.FORMAT_RGB565. This is not a Godot project.`);
+    else ed.toast(`Converted to ${saved}`);
+  }
+
+  async function exportAnimation() {
+    const doc = ed.doc;
+    if (!doc) return;
+    ensureGraph(doc);
+    const speed = +(doc.nodeGraph.nodes.find((n) => n.type === 'time')?.params?.speed || 0);
+    const r = await dlg.formDialog({
+      title: 'Export animation',
+      okLabel: 'Export GIF',
+      fields: [
+        { id: 'frames', label: 'Frames', type: 'number', min: 1, max: 120 },
+        { id: 'fps', label: 'Frames per second', type: 'number', min: 1, max: 60 },
+      ],
+      values: { frames: 12, fps: 12 },
+      validate: (v) => {
+        if (!(v.frames >= 1 && v.frames <= 120)) return 'Use 1 to 120 frames.';
+        if (!(v.fps >= 1 && v.fps <= 60)) return 'Use 1 to 60 frames per second.';
+        return null;
+      },
+    });
+    if (!r) return;
+    const { images, fps, frames, speed: px } = graphFrames(doc, { frames: r.frames, fps: r.fps });
+    const bytes = encodeGifFrames(images, { fps });
+    const name = `${stripExt(doc.name)}.gif`;
+    if (platform.isNative) {
+      const path = await platform.pickSavePath(name);
+      if (!path) return;
+      await platform.writeFile(path, bytes);
+    } else platform.download(name, bytes, 'image/gif');
+    const rate = px || speed;
+    const motion = rate ? `${rate} px/s` : '0 px/s — set Speed on a Time node';
+    ed.toast(`${frames} frames at ${fps} fps, ${motion}. t in a formula is seconds, so x + t * ${rate || 32} moves that many pixels a second.`);
   }
 
   async function closeDoc(doc = ed.doc) {
@@ -235,8 +272,10 @@ export function createCommands({ ed, view }) {
   add('convertJpeg', 'JPEG', guard(() => convertTo('jpeg')));
   add('convertWebp', 'WebP', guard(() => convertTo('webp')));
   add('convertGif', 'GIF', guard(() => convertTo('gif')));
+  add('exportGif', 'Animation GIF…', guard(() => exportAnimation()), { enabled: () => true });
   add('convertBmp', 'Bitmap (BMP)', guard(() => convertTo('bmp')));
   add('convertTga', 'Targa (TGA)', guard(() => convertTo('tga')));
+  add('convertRgb565', 'RGB565 raw (Godot)', guard(() => convertTo('rgb565')));
   add('convertOra', 'OpenRaster (layers)', guard(() => convertTo('ora')));
   add('close', 'Close', guard(() => closeDoc()), { shortcut: 'Ctrl+W' });
   add('quit', 'Quit', guard(async () => { if (await closeAll()) platform.quit(); }), { shortcut: 'Ctrl+Q', enabled: () => platform.isNative });
@@ -678,7 +717,7 @@ function shortcutsBody(cmds, ed) {
 function aboutBody() {
   return h('div', { class: 'about' },
     h('p', null, 'Stratum is a layered raster image editor in the spirit of Paint.NET, built for Linux.'),
-    h('p', null, 'View → Node Editor is a function compositor: textures, colour, blur and a LaTeX formula node, mixed and applied onto the active layer. Noise, grunge and water repeat, so a texture can tile. Nodes → Water Distortion builds that water set (colour, height, normal, and an RG distortion map). Nodes → Run Script, or a pipe into the desktop app (stratum --script), speaks the same JSON commands so a local model can drive it.'),
+    h('p', null, 'View → Node Editor is a function compositor. A formula can be plain PEMDAS or LaTeX, and it can output a colour and an alpha. Noise, stripes, dots, hex, grunge and water repeat. File → Convert to → Animation GIF plays the Time node. File → Convert to → RGB565 raw writes a 16-bit bake Godot can read. This is not a Godot project.'),
     h('p', null, 'Model → Open Model reads OBJ, JSON, STL, FBX and GLB. STL and FBX have no UVs, so Stratum unwraps the triangles it finds. A GLB keeps the UVs it already has, and objects that shared one texture are split apart so paint on one does not show on the others. The cube on the model snaps the view. Help → Check for Updates keeps the desktop app current.'),
     h('p', { class: 'dim' }, 'Runs on Electron; the editing core has no dependencies.'));
 }

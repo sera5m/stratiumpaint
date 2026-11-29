@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Editor } from '../src/js/ui/editor.js';
 import { Doc } from '../src/js/doc/document.js';
-import { compileFormula, evalFormula, formulaEnv, parseFormula } from '../src/js/nodes/formula.js';
-import { ensureGraph, installWater, linkSockets, groupNodes, graphForSave, addNode } from '../src/js/nodes/graph.js';
-import { evaluateGraph, makeContext, primaryOutput, summarize } from '../src/js/nodes/eval.js';
+import { compileFormula, evalFormula, formulaEnv, formulaVarNames, parseFormula } from '../src/js/nodes/formula.js';
+import { ensureGraph, installWater, linkSockets, groupNodes, graphForSave, addNode, setParam, unlinkSockets } from '../src/js/nodes/graph.js';
+import { evaluateGraph, graphFrames, makeContext, primaryOutput, summarize } from '../src/js/nodes/eval.js';
 import { executeLine } from '../src/js/nodes/script.js';
 import { encodeJob, decodeJob } from '../src/js/core/job.js';
 import { extractCommands, ollamaEndpoint, runCommands, taskPrompt, checkModelName, agentReadout, formatAgentDebug } from '../src/js/nodes/agent.js';
+import { socketsOf } from '../src/js/nodes/types.js';
 
 test('latex formulas compile and evaluate', () => {
   const env = formulaEnv({ u: 1, v: 0, x: 0, y: 0, r: 0, g: 0, b: 0, a: 1, A: 0, B: 0, C: 0, t: 0, W: 1, H: 1 });
@@ -314,4 +315,123 @@ test('water distortion repeats and stays centered on 0.5', () => {
   const after = busy.links.filter((l) => l.to === 'comp' && l.in === 'image').map((l) => l.from);
   assert.deepEqual(after, kept);
   assert.equal(busy.nodes.filter((n) => n.type === 'water').length, 1);
+});
+
+test('plain math, extra inputs, colour output, and multiply modes', () => {
+  const env = formulaEnv({ u: 0, v: 0, x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, a: 1, A: 0, B: 0, C: 0, t: 0, W: 1, H: 1, k: 3 });
+  assert.equal(evalFormula(compileFormula('2 + 3 * 4'), env), 14);
+  assert.equal(evalFormula(compileFormula('(2 + 3) * 4'), env), 20);
+  assert.equal(evalFormula(compileFormula('k * 2', { names: ['k'] }), env), 6);
+  assert.deepEqual(formulaVarNames('k, n, u'), ['k', 'n']);
+
+  const doc = new Doc(4, 4);
+  const g = ensureGraph(doc);
+  const fx = addNode(g, 'formula', { id: 'fx', params: { latex: '1; 0; 0.5; 0.25', vars: 'k' } });
+  assert.ok(socketsOf(fx).inputs.some((s) => s.id === 'k'));
+  addNode(g, 'value', { id: 'src', params: { value: 0.5 } });
+  linkSockets(g, 'src', 'value', 'fx', 'k');
+  setParam(g, 'fx', 'vars', '');
+  assert.equal(g.links.some((l) => l.to === 'fx' && l.in === 'k'), false);
+  setParam(g, 'fx', 'vars', 'k');
+  linkSockets(g, 'src', 'value', 'fx', 'k');
+  const named = executeLine(new Editor(), { cmd: 'formula', id: 'fx', latex: '2 + 3 * 4' });
+  // no document yet on that editor
+  assert.equal(named.ok, false);
+
+  const ed = new Editor();
+  ed.addDoc(doc);
+  const set = executeLine(ed, { cmd: 'formula', id: 'fx', latex: '1; 0; 0.5; 0.25', names: ['k'] });
+  assert.equal(set.ok, true, set.error);
+  let ev = evaluateGraph(g, makeContext(doc, 4, 4));
+  assert.equal(ev.errors.length, 0, JSON.stringify(ev.errors));
+  const color = ev.values.get('fx').color.data;
+  assert.ok(Math.abs(color[0] - 1) < 1e-6 && Math.abs(color[2] - 0.5) < 1e-6 && Math.abs(color[3] - 0.25) < 1e-6, [...color.slice(0, 4)]);
+  assert.ok(Math.abs(ev.values.get('fx').alpha.data[0] - 0.25) < 1e-6);
+
+  const math = addNode(g, 'math', { id: 'sum', params: { op: 'add' } });
+  linkSockets(g, 'src', 'value', 'sum', 'a');
+  addNode(g, 'value', { id: 'b', params: { value: 0.25 } });
+  linkSockets(g, 'b', 'value', 'sum', 'b');
+  ev = evaluateGraph(g, makeContext(doc, 4, 4));
+  const bag = ev.values.get(math.id);
+  assert.ok(Math.abs(bag.value.v - 0.75) < 1e-6);
+  assert.ok(Math.abs(bag.color.r - 0.75) < 1e-6 && Math.abs(bag.alpha.v - 0.75) < 1e-6);
+
+  const nodes = [
+    { id: 'ca', type: 'rgb', x: 0, y: 0, params: { color: { r: 1, g: 0.5, b: 0, a: 0.4 } } },
+    { id: 'cb', type: 'rgb', x: 0, y: 0, params: { color: { r: 0.5, g: 1, b: 0, a: 0.25 } } },
+    { id: 'mul', type: 'multiply', x: 0, y: 0, params: { mode: 'alpha' } },
+  ];
+  const links = [
+    { id: 'l1', from: 'ca', out: 'color', to: 'mul', in: 'a' },
+    { id: 'l2', from: 'cb', out: 'color', to: 'mul', in: 'b' },
+  ];
+  ev = evaluateGraph({ nodes, links }, makeContext(doc, 2, 2));
+  let px = ev.values.get('mul').color.data;
+  assert.ok(Math.abs(px[0] - 0.25) < 1e-5 && Math.abs(px[1] - 0.125) < 1e-5 && Math.abs(px[3] - 0.25) < 1e-5, [...px.slice(0, 4)]);
+  nodes[2] = { ...nodes[2], params: { mode: 'rgb' } };
+  ev = evaluateGraph({ nodes, links }, makeContext(doc, 2, 2));
+  px = ev.values.get('mul').color.data;
+  assert.ok(Math.abs(px[0] - 0.5) < 1e-5 && Math.abs(px[3] - 0.4) < 1e-5, [...px.slice(0, 4)]);
+  nodes[2] = { ...nodes[2], params: { mode: 'vector' } };
+  ev = evaluateGraph({ nodes, links }, makeContext(doc, 2, 2));
+  assert.ok(Math.abs(ev.values.get('mul').color.data[3] - 1) < 1e-5);
+  unlinkSockets(g, 'src', 'value', 'fx', 'k');
+  assert.equal(g.links.some((l) => l.to === 'fx' && l.in === 'k'), false);
+});
+
+test('stripes, dither, bit depth, absolute coordinates, and animation frames', () => {
+  const doc = new Doc(8, 8);
+  const g = ensureGraph(doc);
+  addNode(g, 'stripes', { id: 'st', params: { scale: 2 } });
+  addNode(g, 'dots', { id: 'dt', params: { scale: 2, radius: 0.32 } });
+  addNode(g, 'hexgrid', { id: 'hx' });
+  addNode(g, 'gencolor', { id: 'gc' });
+  addNode(g, 'rgb', { id: 'src', params: { color: { r: 0.5, g: 0.5, b: 0.5, a: 1 } } });
+  addNode(g, 'bitdepth', { id: 'bd', params: { preset: 'rgb565' } });
+  addNode(g, 'dither', { id: 'di', params: { preset: 'bw' } });
+  addNode(g, 'curves', { id: 'cv', params: { curve: '0,0 0.5,1 1,0' } });
+  linkSockets(g, 'src', 'color', 'bd', 'image');
+  linkSockets(g, 'src', 'color', 'di', 'image');
+  linkSockets(g, 'src', 'color', 'cv', 'color');
+  addNode(g, 'texcoord', { id: 'uv' });
+  addNode(g, 'glitch', { id: 'gl', params: { amount: 0, split: 4, seed: 1 } });
+  linkSockets(g, 'st', 'color', 'gl', 'image');
+  const ev = evaluateGraph(g, makeContext(doc, 8, 8));
+  assert.equal(ev.errors.length, 0, JSON.stringify(ev.errors));
+  const st = ev.values.get('st').color.data;
+  assert.ok(st[0] < st[4 * 4], `${st[0]} ${st[4 * 4]}`);
+  const dt = ev.values.get('dt').color.data;
+  assert.ok(dt[(2 * 8 + 2) * 4] > dt[0], `${dt[(2 * 8 + 2) * 4]} ${dt[0]}`);
+  assert.equal(ev.values.get('hx').color.kind, 'image');
+  const gc = ev.values.get('gc').color.data;
+  const far = 7 * 4;
+  assert.ok(Math.abs(gc[0] - gc[far]) + Math.abs(gc[1] - gc[far + 1]) + Math.abs(gc[2] - gc[far + 2]) > 0.05);
+  const q = Math.round(0.5 * 31) / 31;
+  const qg = Math.round(0.5 * 63) / 63;
+  const baked = ev.values.get('bd').image.data;
+  assert.ok(Math.abs(baked[0] - q) < 1e-5 && Math.abs(baked[1] - qg) < 1e-5, [...baked.slice(0, 3)]);
+  let lo = 1, hi = 0;
+  const dither = ev.values.get('di').image.data;
+  for (let i = 0; i < dither.length; i += 4) { lo = Math.min(lo, dither[i]); hi = Math.max(hi, dither[i]); }
+  assert.ok(lo < 0.2 && hi > 0.8, `${lo} ${hi}`);
+  const curved = ev.values.get('cv').color;
+  assert.ok(Math.abs(curved.r - 1) < 1e-4, curved.r);
+  assert.ok(Math.abs(ev.values.get('uv').x.data[0] - 0.5) < 1e-4);
+  assert.ok(Math.abs(ev.values.get('uv').y.data[0] - 0.5) < 1e-4);
+  assert.equal(ev.values.get('uv').z.v, 0);
+  const gl = ev.values.get('gl').image.data;
+  let moved = false;
+  for (let i = 0; i < st.length; i += 4) if (Math.abs(gl[i] - st[i]) > 0.05) { moved = true; break; }
+  assert.equal(moved, true);
+
+  addNode(g, 'formula', { id: 'fx', params: { latex: 't' } });
+  linkSockets(g, 'fx', 'value', 'comp', 'image');
+  addNode(g, 'time', { id: 'tm', params: { speed: 40 } });
+  const frames = graphFrames(doc, { frames: 3, fps: 2 });
+  assert.equal(frames.frames, 3);
+  assert.equal(frames.fps, 2);
+  assert.equal(frames.speed, 40);
+  assert.ok(frames.images[0].data[0] < 5, frames.images[0].data[0]);
+  assert.ok(frames.images[2].data[0] > 200, frames.images[2].data[0]);
 });
